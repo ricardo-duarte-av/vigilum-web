@@ -1,0 +1,253 @@
+// Package config loads Vigilum's configuration: built-in defaults, then an
+// optional YAML file, then VIGILUM_* environment variables.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.mau.fi/util/dbutil"
+	"gopkg.in/yaml.v3"
+)
+
+type RegistrationMode string
+
+const (
+	RegistrationOpen   RegistrationMode = "open"
+	RegistrationInvite RegistrationMode = "invite"
+	RegistrationClosed RegistrationMode = "closed"
+)
+
+type Config struct {
+	Server       ServerConfig     `yaml:"server"`
+	Database     dbutil.Config    `yaml:"database"`
+	Logging      LoggingConfig    `yaml:"logging"`
+	Registration RegistrationMode `yaml:"registration"`
+	OIDC         OIDCConfig       `yaml:"oidc"`
+	SMTP         SMTPConfig       `yaml:"smtp"`
+	Admin        AdminConfig      `yaml:"admin"`
+	FCM          FCMConfig        `yaml:"fcm"`
+	Fetcher      FetcherConfig    `yaml:"fetcher"`
+}
+
+type ServerConfig struct {
+	// Listen is the address the HTTP server binds to.
+	Listen string `yaml:"listen"`
+	// PublicURL is the externally visible base URL, e.g. https://vigilum.example.org.
+	PublicURL string `yaml:"public_url"`
+}
+
+type LoggingConfig struct {
+	Level string `yaml:"level"`
+	// Format is "json" or "pretty".
+	Format string `yaml:"format"`
+}
+
+type OIDCConfig struct {
+	Issuer       string `yaml:"issuer"`
+	ClientID     string `yaml:"client_id"`
+	ClientSecret string `yaml:"client_secret"`
+	ButtonLabel  string `yaml:"button_label"`
+}
+
+func (o OIDCConfig) Enabled() bool { return o.Issuer != "" }
+
+type SMTPConfig struct {
+	Host     string `yaml:"host"`
+	Port     int    `yaml:"port"`
+	Username string `yaml:"username"`
+	Password string `yaml:"password"`
+	From     string `yaml:"from"`
+	// Security is "starttls", "tls" or "none".
+	Security string `yaml:"security"`
+}
+
+func (s SMTPConfig) Enabled() bool { return s.Host != "" }
+
+type AdminConfig struct {
+	// Email receives admin alerts.
+	Email string `yaml:"email"`
+}
+
+type FCMConfig struct {
+	// ServiceAccountFile is the path to the Firebase service-account JSON.
+	ServiceAccountFile string `yaml:"service_account_file"`
+}
+
+func (f FCMConfig) Enabled() bool { return f.ServiceAccountFile != "" }
+
+type FetcherConfig struct {
+	Interval time.Duration `yaml:"interval"`
+	Workers  int           `yaml:"workers"`
+}
+
+// Default returns the built-in defaults.
+func Default() Config {
+	return Config{
+		Server: ServerConfig{Listen: ":8080", PublicURL: "http://localhost:8080"},
+		Database: dbutil.Config{PoolConfig: dbutil.PoolConfig{
+			Type:         "sqlite3-fk-wal",
+			URI:          "file:vigilum.db?_txlock=immediate",
+			MaxOpenConns: 5,
+			MaxIdleConns: 2,
+		}},
+		Logging:      LoggingConfig{Level: "info", Format: "json"},
+		Registration: RegistrationClosed,
+		OIDC:         OIDCConfig{ButtonLabel: "Sign in with SSO"},
+		SMTP:         SMTPConfig{Port: 587, Security: "starttls"},
+		Fetcher:      FetcherConfig{Interval: 30 * time.Minute, Workers: 8},
+	}
+}
+
+// Load builds the configuration. path may be empty, in which case only
+// defaults and environment variables are used.
+func Load(path string) (Config, error) {
+	cfg := Default()
+	if path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return cfg, fmt.Errorf("reading config file: %w", err)
+		}
+		if err := yaml.Unmarshal(data, &cfg); err != nil {
+			return cfg, fmt.Errorf("parsing config file: %w", err)
+		}
+	}
+	if err := applyEnv(&cfg, os.LookupEnv); err != nil {
+		return cfg, err
+	}
+	normalizeDatabase(&cfg.Database)
+	return cfg, cfg.Validate()
+}
+
+// normalizeDatabase maps friendly type names to the driver names dbutil uses.
+func normalizeDatabase(db *dbutil.Config) {
+	switch strings.ToLower(db.Type) {
+	case "sqlite", "sqlite3":
+		db.Type = "sqlite3-fk-wal"
+	case "postgresql":
+		db.Type = "postgres"
+	}
+	if db.Type == "sqlite3-fk-wal" && db.MaxOpenConns == 0 {
+		db.MaxOpenConns = 5
+	}
+}
+
+func (c Config) Validate() error {
+	var errs []error
+	if u, err := url.Parse(c.Server.PublicURL); err != nil || u.Scheme == "" || u.Host == "" {
+		errs = append(errs, fmt.Errorf("server.public_url must be an absolute URL, got %q", c.Server.PublicURL))
+	}
+	switch c.Registration {
+	case RegistrationOpen, RegistrationInvite, RegistrationClosed:
+	default:
+		errs = append(errs, fmt.Errorf("registration must be open, invite or closed, got %q", c.Registration))
+	}
+	if _, err := dbutil.ParseDialect(c.Database.Type); err != nil {
+		errs = append(errs, fmt.Errorf("database.type: %w", err))
+	}
+	if c.Database.URI == "" {
+		errs = append(errs, errors.New("database.uri is required"))
+	}
+	if c.OIDC.Enabled() && c.OIDC.ClientID == "" {
+		errs = append(errs, errors.New("oidc.client_id is required when oidc.issuer is set"))
+	}
+	switch c.SMTP.Security {
+	case "starttls", "tls", "none":
+	default:
+		errs = append(errs, fmt.Errorf("smtp.security must be starttls, tls or none, got %q", c.SMTP.Security))
+	}
+	if c.Fetcher.Interval < time.Minute {
+		errs = append(errs, errors.New("fetcher.interval must be at least 1m"))
+	}
+	if c.Fetcher.Workers < 1 {
+		errs = append(errs, errors.New("fetcher.workers must be at least 1"))
+	}
+	return errors.Join(errs...)
+}
+
+type lookupFunc func(string) (string, bool)
+
+// applyEnv overrides config fields from VIGILUM_* variables. Every variable
+// can also be given as VIGILUM_X_FILE, naming a file that holds the value
+// (useful for Docker secrets).
+func applyEnv(cfg *Config, lookup lookupFunc) error {
+	str := func(name string, dst *string) error {
+		v, ok, err := envValue(lookup, name)
+		if ok {
+			*dst = v
+		}
+		return err
+	}
+	num := func(name string, dst *int) error {
+		v, ok, err := envValue(lookup, name)
+		if err != nil || !ok {
+			return err
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		*dst = n
+		return nil
+	}
+	dur := func(name string, dst *time.Duration) error {
+		v, ok, err := envValue(lookup, name)
+		if err != nil || !ok {
+			return err
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		*dst = d
+		return nil
+	}
+	var registration string
+	errs := []error{
+		str("VIGILUM_LISTEN", &cfg.Server.Listen),
+		str("VIGILUM_PUBLIC_URL", &cfg.Server.PublicURL),
+		str("VIGILUM_DB_TYPE", &cfg.Database.Type),
+		str("VIGILUM_DB_URI", &cfg.Database.URI),
+		num("VIGILUM_DB_MAX_OPEN_CONNS", &cfg.Database.MaxOpenConns),
+		str("VIGILUM_LOG_LEVEL", &cfg.Logging.Level),
+		str("VIGILUM_LOG_FORMAT", &cfg.Logging.Format),
+		str("VIGILUM_REGISTRATION", &registration),
+		str("VIGILUM_OIDC_ISSUER", &cfg.OIDC.Issuer),
+		str("VIGILUM_OIDC_CLIENT_ID", &cfg.OIDC.ClientID),
+		str("VIGILUM_OIDC_CLIENT_SECRET", &cfg.OIDC.ClientSecret),
+		str("VIGILUM_OIDC_BUTTON_LABEL", &cfg.OIDC.ButtonLabel),
+		str("VIGILUM_SMTP_HOST", &cfg.SMTP.Host),
+		num("VIGILUM_SMTP_PORT", &cfg.SMTP.Port),
+		str("VIGILUM_SMTP_USERNAME", &cfg.SMTP.Username),
+		str("VIGILUM_SMTP_PASSWORD", &cfg.SMTP.Password),
+		str("VIGILUM_SMTP_FROM", &cfg.SMTP.From),
+		str("VIGILUM_SMTP_SECURITY", &cfg.SMTP.Security),
+		str("VIGILUM_ADMIN_EMAIL", &cfg.Admin.Email),
+		str("VIGILUM_FCM_SERVICE_ACCOUNT_FILE", &cfg.FCM.ServiceAccountFile),
+		dur("VIGILUM_FETCH_INTERVAL", &cfg.Fetcher.Interval),
+		num("VIGILUM_FETCH_WORKERS", &cfg.Fetcher.Workers),
+	}
+	if registration != "" {
+		cfg.Registration = RegistrationMode(strings.ToLower(registration))
+	}
+	return errors.Join(errs...)
+}
+
+func envValue(lookup lookupFunc, name string) (string, bool, error) {
+	if v, ok := lookup(name); ok {
+		return v, true, nil
+	}
+	if path, ok := lookup(name + "_FILE"); ok && path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", false, fmt.Errorf("%s_FILE: %w", name, err)
+		}
+		return strings.TrimRight(string(data), "\r\n"), true, nil
+	}
+	return "", false, nil
+}

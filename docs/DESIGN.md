@@ -1,0 +1,295 @@
+# Vigilum — design
+
+Vigilum is a self-hosted RSS reader. `vigilum-web` is a single Go binary that
+serves the web UI, exposes the REST API used by the Android app, fetches feeds,
+sends push notifications and email, and (later) runs the Matrix bot.
+
+Status: draft, updated 2026-12-28.
+
+## 1. Goals and non-goals
+
+Goals
+
+- Web UI is the entry point: registration (toggleable), local login, OIDC SSO.
+- Feed reading in **list** and **card** layouts, with read/unread and starred
+  state per user.
+- REST API for `vigilum-android`.
+- Push per user: FCM and UnifiedPush.
+- Email for maintenance (verification, password reset) and admin alerts.
+- Postgres and SQLite, chosen in config.
+- Matrix bot (last milestone): posts a user's new items into a room.
+
+Non-goals for now
+
+- Email digests for users.
+- Google Reader / Fever compatible APIs (possible later).
+- Matrix appservice mode (start with a plain bot account; revisit if needed).
+
+## 2. Architecture
+
+```
+                 ┌──────────────────────── vigilum-web ─────────────────────────┐
+ browser ──────► │ web (server-rendered pages, htmx)  ─┐                         │
+ android ──────► │ api (/api/v1, OAuth tokens)        ─┼─► service ─► store ─────┼─► Postgres / SQLite
+                 │                                     │      ▲                   │
+                 │ fetcher (scheduler + workers) ──────┘      │                   │
+                 │        │ new items                         │                   │
+                 │        ▼                                   │                   │
+                 │ notify (per-user events, debounced) ───────┘                   │
+                 │   ├─ fcm          ─────────────────────────────────────────────┼─► Firebase
+                 │   ├─ unifiedpush  ─────────────────────────────────────────────┼─► UP distributor
+                 │   ├─ email (admin alerts) ─────────────────────────────────────┼─► SMTP
+                 │   └─ matrix bot (later) ───────────────────────────────────────┼─► homeserver
+                 └────────────────────────────────────────────────────────────────┘
+```
+
+The `web` and `api` packages are thin layers over a shared `service` layer, so
+both front doors have the same behaviour and checks.
+
+### Repository layout
+
+```
+cmd/vigilum/          main: serve, migrate, admin subcommands
+internal/config/      YAML config + env overrides
+internal/store/       database access, migrations (Postgres + SQLite)
+internal/service/     business logic used by web, api and matrix
+internal/fetcher/     scheduler, HTTP fetch, parse, dedupe
+internal/sanitize/    HTML cleaning for feed content
+internal/auth/        passwords, sessions, OIDC client, OAuth server for Android
+internal/web/         page handlers, templ templates, static assets (embedded)
+internal/api/         /api/v1 handlers
+internal/notify/      event fan-out, fcm, unifiedpush, email
+internal/matrix/      bot (milestone 5)
+docs/
+```
+
+## 3. Technology choices
+
+| Concern | Choice | Notes |
+|---|---|---|
+| HTTP routing | `net/http` ServeMux (method + path patterns) | No framework needed. |
+| Pages | `templ` + `htmx` | Type-checked templates, partial updates without a JS app. Assets embedded with `embed`. |
+| Database | `go.mau.fi/util/dbutil` over `database/sql` | Same helper the Matrix crypto store uses, so one DB and one migration system for everything. Postgres via `pgx`; SQLite driver chosen at scaffolding (prefer pure Go if dbutil allows). |
+| Logging | `zerolog` | Matches mautrix. |
+| Feed parsing | `github.com/mmcdole/gofeed` | RSS, Atom, JSON Feed. |
+| HTML cleaning | `bluemonday` with a custom policy | See §6. |
+| Passwords | argon2id | |
+| OIDC client | `coreos/go-oidc` + `x/oauth2` | Tested against Authentik. |
+| Email | `wneessen/go-mail` | SMTP. |
+| FCM | FCM HTTP v1 API with a service account | Server needs the service-account JSON of the **same Firebase project** as the Android app. |
+| UnifiedPush | HTTP POST to the device's endpoint, Web Push encryption (RFC 8291) | |
+| Matrix | `maunium.net/go/mautrix` + `cryptohelper` | E2EE, plain bot account first. |
+
+## 4. Data model (first cut)
+
+Items are stored **once per feed**; each subscriber gets a thin per-user row
+holding their state.
+
+- `users` — id, email, display name, password hash (nullable for SSO-only),
+  is_admin, email_verified, created_at, disabled.
+- `user_identities` — user_id, issuer, subject (OIDC links).
+- `sessions` — web sessions (id hash, user_id, expires_at, user agent).
+- `oauth_clients` — registered first-party clients (the Android app).
+- `oauth_tokens` — access/refresh token hashes, client, user, expiry, rotation
+  chain.
+- `feeds` — url, site url, title, etag, last_modified, next_fetch_at,
+  error_count, last_error, fetch interval.
+- `items` — feed_id, guid, url, title, author, content (sanitized), summary,
+  image url, enclosures, published_at, fetched_at, content hash.
+- `folders` — user_id, name, position.
+- `subscriptions` — user_id, feed_id, folder_id, custom title, push_enabled,
+  created_at.
+- `entries` — user_id, item_id, read_at, starred_at. Created for each
+  subscriber when an item is stored ("fan-out on write"), which keeps unread
+  counts and listing queries simple.
+- `push_devices` — user_id, kind (`fcm` | `unifiedpush`), token or endpoint,
+  keys (UnifiedPush), last_seen.
+- `email_tokens` — verification / password reset, hashed, expiring.
+- `link_codes` — one-time codes for linking a Matrix account (milestone 5).
+- `matrix_links`, `matrix_rooms` — Matrix user ↔ Vigilum user, room settings
+  (milestone 5).
+- `settings` — instance settings editable by admins (registration mode, …).
+
+## 5. Fetching
+
+- Scheduler picks feeds where `next_fetch_at <= now`, hands them to a bounded
+  worker pool. Each feed is fetched once however many users follow it.
+- Polite behaviour:
+  - `If-None-Match` / `If-Modified-Since` from stored ETag / Last-Modified.
+  - Honest `User-Agent: Vigilum/<version> (+https://<instance>)`.
+  - Default interval 30 min; respect `Retry-After` on 429/503; exponential
+    backoff on errors up to 24 h; per-host concurrency limit of 1–2.
+  - Timeouts and a response size cap.
+- Dedupe by GUID, then URL, then content hash.
+- Feed discovery: if the user gives a web page, look for
+  `<link rel="alternate">` feeds.
+- Relative URLs in content are resolved against the item/feed URL.
+- WebSub can be added later.
+
+## 6. HTML sanitizing
+
+Feed content is untrusted. Policy based on bluemonday's UGC policy, extended:
+
+- Allowed: text formatting, links (forced `rel="noopener noreferrer nofollow"`,
+  `target="_blank"`), lists, tables, code, blockquote, `figure`/`figcaption`,
+  `img` (with `srcset`), `picture`/`source`, `video`, `audio`, `track`.
+- `iframe` only from an allow-list (YouTube nocookie, Vimeo, PeerTube instances
+  configurable), with `sandbox` set.
+- No scripts, styles, event handlers, forms, or `javascript:` URLs.
+- Images get `loading="lazy"`.
+- Later: optional image proxy (privacy, mixed content).
+
+The web pages also send a strict `Content-Security-Policy`.
+
+## 7. Authentication
+
+### Web
+
+- Local accounts (email + password) and OIDC (generic; Authentik for testing).
+  An OIDC login with a verified email matching a local account links to it only
+  after the user confirms with the password.
+- Registration mode: `open`, `invite`, `closed` (admin setting). OIDC users
+  are created on first login only if registration allows it.
+- Server-side sessions, `HttpOnly; Secure; SameSite=Lax` cookie, CSRF tokens on
+  forms.
+- First admin: created with `vigilum admin create` or the first registered user
+  when no users exist (config switch).
+
+### Android
+
+The app is a public OAuth 2.0 client using **authorization code + PKCE**:
+
+1. App asks for the server domain and reads `GET /.well-known/vigilum`.
+2. App opens `/oauth/authorize` in a Custom Tab. The user signs in with the
+   normal web login (password or SSO).
+3. Redirect to `pt.aguiarvieira.vigilum:/oauth/callback` (or an App Link) with a
+   code; app calls `POST /oauth/token`.
+4. Server issues opaque tokens: access (1 h) and refresh (rotating, revoked on
+   reuse).
+
+This works the same for password and SSO users, and the app never sees a
+password.
+
+### Matrix (milestone 5)
+
+`!login` in a room → bot replies with a one-time link
+`https://<instance>/link/matrix?code=…` → user signs in on the web and confirms
+"link @user:server to this account" → bot confirms in the room. No credentials
+are ever sent in Matrix.
+
+## 8. REST API (v1, outline)
+
+Full OpenAPI spec is written with milestone 3, when the handlers exist.
+
+```
+GET    /.well-known/vigilum            server info: version, auth endpoints,
+                                       registration mode, push providers
+GET    /oauth/authorize
+POST   /oauth/token
+POST   /oauth/revoke
+
+GET    /api/v1/me
+GET    /api/v1/folders                 POST, PATCH /{id}, DELETE /{id}
+GET    /api/v1/subscriptions           POST (url, with discovery), PATCH /{id}, DELETE /{id}
+GET    /api/v1/entries                 ?status=unread|read|all &starred &feed &folder
+                                       &cursor &limit (cursor pagination)
+GET    /api/v1/entries/{id}
+PATCH  /api/v1/entries                 bulk: mark read/unread, star/unstar
+POST   /api/v1/entries/mark-all-read   scope (all/feed/folder) + "up to" timestamp
+GET    /api/v1/sync?since=<cursor>     changes since cursor, for the app's offline cache
+GET    /api/v1/counts                  unread counts per feed/folder
+GET    /api/v1/opml                    export
+POST   /api/v1/opml                    import
+POST   /api/v1/push/devices            register FCM token or UnifiedPush endpoint
+DELETE /api/v1/push/devices/{id}
+```
+
+## 9. Notifications
+
+### Push modes
+
+FCM only works when the server holds the service account of the **same
+Firebase project** as the app. The official release app uses the project tied
+to `vigilum.aguiarvieira.pt`, so other self-hosted servers cannot push to it
+through FCM. The app therefore supports three modes, chosen per account:
+
+| Mode | When | How |
+|---|---|---|
+| `fcm` | Server advertises FCM with the app's Firebase project id | Server sends an FCM data message. |
+| `unifiedpush` | A UnifiedPush distributor is installed and the user picks it | Server POSTs to the device's endpoint (RFC 8291 encrypted). |
+| `polling` | Neither of the above, or the user prefers it | App syncs with WorkManager periodic work (15 min minimum on Android; user picks 15 min / 30 min / 1 h / 6 h / off). |
+
+`GET /.well-known/vigilum` advertises what the server supports, e.g.
+`"push": {"fcm": {"project_id": "…"}, "unifiedpush": true}`. The app compares
+the FCM project id with its own and falls back automatically. The de-Googled
+APK has no FCM and offers only `unifiedpush` and `polling`.
+
+Possible later: a small push relay on `vigilum.aguiarvieira.pt` that other
+servers can forward "sync" signals to, so the Play Store app gets FCM for any
+server. Because the payload carries no content, this leaks little; it is not
+planned yet.
+
+### Delivery
+
+- When the fetcher stores new items, it emits one event per subscriber with
+  `push_enabled`.
+- Events are **debounced per user** (e.g. 1 min) so one busy fetch cycle sends
+  one push.
+- Push payload is only a signal: `{"type":"sync"}`. The app then calls
+  `/api/v1/sync`. No item content goes through Google or a push distributor.
+- Invalid tokens/endpoints reported by FCM or the distributor are deleted.
+- Admin alerts by email: feeds failing repeatedly (summary), SMTP/FCM
+  configuration errors, new user registrations (optional).
+
+## 10. Matrix bot (milestone 5)
+
+- Plain bot account using mautrix `cryptohelper` (E2EE), crypto store in the
+  same database.
+- User invites the bot, runs `!login` (§7), then chooses what the room
+  receives (everything, or chosen folders/feeds).
+- Throttling per room: batch new items into a digest message when several
+  arrive together; per-feed mute.
+- Commands and buttons per MSC4391 / MSC4604 (URLs to be provided), always with
+  a plain-text fallback.
+- Appservice mode only if a need appears.
+
+## 11. Configuration and deployment
+
+- Production instance: `https://vigilum.aguiarvieira.pt`. Test OIDC provider:
+  Authentik at `https://auth.aguiarvieira.pt`.
+- Defaults, then an optional `config.yaml`, then `VIGILUM_*` environment
+  variables (so Docker deployments can be configured from `.env` alone).
+- Sections: `server` (listen, public URL), `database` (type, uri),
+  `registration`, `oidc` (issuer, client id/secret, button label), `smtp`,
+  `fcm` (service account file), `unifiedpush`, `fetcher` (interval, workers),
+  `matrix` (later), `logging`.
+- Container image `ghcr.io/ricardo-duarte-av/vigilum-web`, built by GitHub
+  Actions on **every push** (tags: branch name, short SHA, `latest` on `main`,
+  semver on `v*` tags), **linux/amd64 only**. Sample `docker-compose.yaml` (Vigilum + Postgres) and
+  `.env.sample` in the repo root.
+- SQLite support uses `mattn/go-sqlite3` (via mautrix's `dbutil`), so builds
+  need cgo; the Dockerfile handles it.
+- Migrations run on start (and via `vigilum migrate`).
+- `/healthz` (liveness) and `/readyz` (database reachable); Prometheus
+  `/metrics` later.
+- GitHub Actions CI: `go vet`, `go test` against SQLite and Postgres,
+  `golangci-lint`.
+
+## 12. Milestones
+
+1. **Scaffold** — config, logging, DB + migrations on both engines, healthz,
+   CI, Dockerfile.
+2. **Accounts** — local registration/login, registration modes, admin
+   bootstrap, sessions/CSRF, email verification and password reset, OIDC with
+   Authentik.
+3. **Feeds** — subscribe with discovery, fetcher, sanitizing, list and card
+   views, read/unread/star, folders, OPML import/export.
+4. **API + push** — OAuth server for Android, `/api/v1`, OpenAPI spec, sync,
+   FCM and UnifiedPush, admin alert emails.
+5. → `vigilum-android`.
+6. **Matrix bot.**
+
+## 13. Open questions
+
+- Item retention: how long to keep read, unstarred items (proposal: 90 days,
+  configurable).

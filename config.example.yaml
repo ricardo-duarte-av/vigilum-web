@@ -1,0 +1,46 @@
+# Optional config file: vigilum -config config.yaml
+# Environment variables (VIGILUM_*, see .env.sample) override these values.
+
+server:
+  listen: ":8080"
+  public_url: https://vigilum.example.org
+
+database:
+  # sqlite or postgres
+  type: sqlite
+  # SQLite: file:/data/vigilum.db?_txlock=immediate
+  # Postgres: postgres://vigilum:password@localhost/vigilum?sslmode=disable
+  uri: file:vigilum.db?_txlock=immediate
+  max_open_conns: 5
+  max_idle_conns: 2
+
+logging:
+  level: info
+  format: json   # or pretty
+
+# open, invite or closed
+registration: closed
+
+oidc:
+  issuer: ""          # e.g. https://auth.example.org/application/o/vigilum/
+  client_id: ""
+  client_secret: ""
+  button_label: Sign in with SSO
+
+smtp:
+  host: ""
+  port: 587
+  security: starttls  # starttls, tls or none
+  username: ""
+  password: ""
+  from: Vigilum <vigilum@example.org>
+
+admin:
+  email: ""           # receives admin alerts
+
+fcm:
+  service_account_file: ""
+
+fetcher:
+  interval: 30m
+  workers: 8

@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_USER: vigilum
+          POSTGRES_PASSWORD: vigilum
+          POSTGRES_DB: vigilum_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vigilum"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      VIGILUM_TEST_POSTGRES_URI: postgres://vigilum:vigilum@localhost:5432/vigilum_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v10
+        with:
+          version: v2.16.0
