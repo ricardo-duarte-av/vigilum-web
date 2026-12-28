@@ -147,3 +147,35 @@ func TestJanitor(t *testing.T) {
 		t.Error("fresh file removed")
 	}
 }
+
+func TestPrefetch(t *testing.T) {
+	var hits atomic.Int32
+	big := testPNG(800, 400)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write(big)
+	}))
+	defer upstream.Close()
+	p := newTestProxy(t, true)
+	go p.Run(t.Context())
+
+	raw := upstream.URL + "/big.png"
+	p.Prefetch(raw, 320, 640)
+	p.Prefetch("ftp://ignored/x.png")
+	deadline := time.Now().Add(5 * time.Second)
+	for _, w := range []int{0, 320, 640} {
+		for {
+			if _, err := os.Stat(p.path(raw, w)); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("width %d not prefetched", w)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	// Viewing it later needs no download.
+	if rec := get(t, p, p.URL(raw, 640)); rec.Code != 200 || hits.Load() != 1 {
+		t.Errorf("after prefetch: %d, upstream hits %d", rec.Code, hits.Load())
+	}
+}

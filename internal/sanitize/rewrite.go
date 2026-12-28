@@ -113,3 +113,34 @@ func rewriteSrcset(srcset string, fn ImageURLFunc) string {
 	}
 	return strings.Join(out, ", ")
 }
+
+// ImageSources returns up to limit distinct img src URLs in content.
+func ImageSources(content string, limit int) []string {
+	var out []string
+	seen := map[string]bool{}
+	z := html.NewTokenizer(strings.NewReader(content))
+	for len(out) < limit {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			break
+		}
+		if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+			continue
+		}
+		name, hasAttr := z.TagName()
+		if string(name) != "img" || !hasAttr {
+			continue
+		}
+		for {
+			k, v, more := z.TagAttr()
+			if string(k) == "src" && len(v) > 0 && !seen[string(v)] {
+				seen[string(v)] = true
+				out = append(out, string(v))
+			}
+			if !more {
+				break
+			}
+		}
+	}
+	return out
+}

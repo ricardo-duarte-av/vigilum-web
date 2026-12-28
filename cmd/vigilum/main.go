@@ -113,12 +113,6 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 	}
 	go accounts.RunCleanup(ctx)
 
-	// Push notifications arrive in the next milestone; until then new
-	// entries are only shown in the reader.
-	fetch := fetcher.New(st, cfg, nil, log)
-	go fetch.Run(ctx)
-	feeds := service.NewFeeds(st, fetch, log)
-
 	key, err := imageProxyKey(ctx, st)
 	if err != nil {
 		return err
@@ -128,7 +122,14 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 	if err != nil {
 		return err
 	}
-	go images.Janitor(ctx)
+	go images.Run(ctx)
+
+	// Push notifications arrive in the next milestone; until then new
+	// entries are only shown in the reader.
+	fetch := fetcher.New(st, cfg, nil, log)
+	fetch.SetPrefetcher(images)
+	go fetch.Run(ctx)
+	feeds := service.NewFeeds(st, fetch, log)
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,

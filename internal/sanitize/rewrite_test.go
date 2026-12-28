@@ -39,3 +39,10 @@ func TestRewriteImages(t *testing.T) {
 		t.Errorf("refused URL: %s", got)
 	}
 }
+
+func TestImageSources(t *testing.T) {
+	got := ImageSources(`<p><img src="https://a/1.png"><img src="https://a/1.png"><img alt="x"><img src="https://a/2.png"><img src="https://a/3.png"></p>`, 2)
+	if len(got) != 2 || got[0] != "https://a/1.png" || got[1] != "https://a/2.png" {
+		t.Errorf("got %v", got)
+	}
+}

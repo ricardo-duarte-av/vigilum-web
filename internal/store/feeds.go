@@ -165,11 +165,13 @@ type Item struct {
 	PublishedAt time.Time
 	FetchedAt   time.Time
 	ContentHash []byte
+	// Changed is set by StoreItems when the item was inserted or updated.
+	Changed bool
 }
 
-// StoreItems inserts new items and updates changed ones. New items get an
-// unread entry for every subscriber. It returns how many new items each
-// subscriber got.
+// StoreItems inserts new items and updates changed ones, marking them
+// Changed. New items get an unread entry for every subscriber. It returns
+// how many new items each subscriber got.
 func (s *Store) StoreItems(ctx context.Context, feedID int64, items []*Item) (map[int64]int, error) {
 	newPerUser := map[int64]int{}
 	err := s.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
@@ -191,6 +193,7 @@ func (s *Store) StoreItems(ctx context.Context, feedID int64, items []*Item) (ma
 				if err != nil {
 					return fmt.Errorf("inserting item: %w", err)
 				}
+				it.Changed = true
 				for _, uid := range subscribers {
 					if _, err := s.DB.Exec(ctx, "INSERT INTO entries (user_id, item_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", uid, it.ID); err != nil {
 						return err
@@ -207,6 +210,7 @@ func (s *Store) StoreItems(ctx context.Context, feedID int64, items []*Item) (ma
 				if err != nil {
 					return fmt.Errorf("updating item: %w", err)
 				}
+				it.Changed = true
 			default:
 				it.ID = id
 			}

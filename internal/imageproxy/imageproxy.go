@@ -69,7 +69,19 @@ type Proxy struct {
 	group singleflight.Group
 	mu    sync.Mutex
 	fails map[string]time.Time // recent upstream failures, by URL
+
+	queue chan prefetchJob
 }
+
+type prefetchJob struct {
+	raw    string
+	widths []int
+}
+
+const (
+	prefetchWorkers = 2
+	prefetchQueue   = 2000
+)
 
 // New creates a proxy. key signs URLs; dir holds the cache; files unused
 // for maxAge are removed by Janitor.
@@ -83,6 +95,7 @@ func New(key []byte, dir string, maxAge time.Duration, allowPrivate bool, userAg
 	return &Proxy{
 		key: key, dir: dir, maxAge: maxAge, client: safehttp.NewClient(allowPrivate), ua: userAgent,
 		log: log.With().Str("component", "imageproxy").Logger(), fails: map[string]time.Time{},
+		queue: make(chan prefetchJob, prefetchQueue),
 	}, nil
 }
 
@@ -387,6 +400,58 @@ func hasAlpha(img *image.RGBA) bool {
 		}
 	}
 	return false
+}
+
+// --- Prefetching ---
+
+// Prefetch queues an image to be downloaded and resized to the given
+// widths ahead of time, so pages (and app notifications) find it cached.
+// It never blocks: when the queue is full the image is skipped and will be
+// fetched on first view instead.
+func (p *Proxy) Prefetch(raw string, widths ...int) {
+	if !strings.HasPrefix(raw, "https://") && !strings.HasPrefix(raw, "http://") {
+		return
+	}
+	select {
+	case p.queue <- prefetchJob{raw: raw, widths: widths}:
+	default:
+		p.log.Debug().Str("url", raw).Msg("Prefetch queue full, skipping image")
+	}
+}
+
+func (p *Proxy) prefetchWorker(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case job := <-p.queue:
+			p.prefetch(ctx, job)
+		}
+	}
+}
+
+func (p *Proxy) prefetch(ctx context.Context, job prefetchJob) {
+	if p.recentlyFailed(job.raw) {
+		return
+	}
+	for _, w := range append([]int{0}, job.widths...) {
+		if _, _, err := p.get(ctx, job.raw, snapWidth(w)); err != nil {
+			if ctx.Err() == nil {
+				p.markFailed(job.raw)
+				p.log.Debug().Err(err).Str("url", job.raw).Msg("Prefetching image failed")
+			}
+			return
+		}
+	}
+}
+
+// Run starts the prefetch workers and the cache janitor; it returns when
+// ctx is done.
+func (p *Proxy) Run(ctx context.Context) {
+	for range prefetchWorkers {
+		go p.prefetchWorker(ctx)
+	}
+	p.Janitor(ctx)
 }
 
 // --- Janitor ---

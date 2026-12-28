@@ -45,6 +45,9 @@ func (f *Fetcher) updateIcon(ctx context.Context, feed *store.Feed, siteURL, fee
 	if err := f.store.SetFeedIcon(context.WithoutCancel(ctx), feed.ID, icon, time.Now()); err != nil {
 		f.log.Warn().Err(err).Int64("feed_id", feed.ID).Msg("Saving feed icon failed")
 	}
+	if icon != "" && f.prefetcher != nil {
+		f.prefetcher.Prefetch(icon, iconWidths...)
+	}
 }
 
 type iconCandidate struct {

@@ -166,6 +166,12 @@ and served by Vigilum).
   through. Every response carries a sandboxing CSP and `nosniff`.
 - Disk cache keyed by URL hash; files unused for `images.cache_days`
   are removed hourly.
+- Prefetching: when the fetcher stores new or changed items it queues
+  their lead image (320/640/1280 px), up to 5 article images and the site
+  icon (64/160 px). Two background workers, a bounded queue (full: skip,
+  fetched on first view instead), failures remembered for an hour. This
+  also means push notifications can carry an image the app loads from
+  Vigilum immediately.
 
 ### Site icons
 

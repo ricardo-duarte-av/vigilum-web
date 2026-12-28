@@ -129,6 +129,8 @@ func TestFetchStoresItemsAndIsPolite(t *testing.T) {
 	}
 	rec := &recorder{got: map[int64]int{}}
 	f := newTestFetcher(st, true, rec)
+	pre := &prefetchRecorder{}
+	f.SetPrefetcher(pre)
 
 	if err := f.FetchNow(ctx, feed); err != nil {
 		t.Fatal(err)
@@ -159,6 +161,14 @@ func TestFetchStoresItemsAndIsPolite(t *testing.T) {
 	if feed.IconURL != srv.URL+"/touch.png" || feed.IconCheckedAt.IsZero() {
 		t.Errorf("icon: %q checked %v", feed.IconURL, feed.IconCheckedAt)
 	}
+	// New items' images and the icon are queued for download.
+	queued := strings.Join(pre.urls, " ")
+	for _, want := range []string{srv.URL + "/a.jpg", "https://cdn.example.org/thumb.jpg", srv.URL + "/touch.png"} {
+		if !strings.Contains(queued, want) {
+			t.Errorf("not prefetched: %s (queued %v)", want, pre.urls)
+		}
+	}
+	pre.urls = nil
 
 	// Second fetch is conditional and adds nothing.
 	if err := f.FetchNow(ctx, feed); err != nil {
@@ -166,6 +176,9 @@ func TestFetchStoresItemsAndIsPolite(t *testing.T) {
 	}
 	if conditional.Load() != 1 || rec.got[u.ID] != 2 {
 		t.Errorf("conditional=%d notified=%v", conditional.Load(), rec.got)
+	}
+	if len(pre.urls) != 0 {
+		t.Errorf("unchanged feed prefetched %v", pre.urls)
 	}
 
 	// Retry-After is respected.
@@ -228,3 +241,7 @@ func TestDiscoverFromHTML(t *testing.T) {
 		t.Fatal("ftp accepted")
 	}
 }
+
+type prefetchRecorder struct{ urls []string }
+
+func (p *prefetchRecorder) Prefetch(raw string, _ ...int) { p.urls = append(p.urls, raw) }

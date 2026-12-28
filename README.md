@@ -126,8 +126,10 @@ or deleted.
   contact the publishing sites (no tracking, no mixed content). Thumbnails
   are resized on the server; everything is cached in `/data/cache/images`
   and removed after 30 days unused (`VIGILUM_IMAGE_CACHE_DAYS`). Proxy URLs
-  are signed, so the server is not an open proxy. Audio and video still
-  stream from their sites.
+  are signed, so the server is not an open proxy. Images of new articles
+  are downloaded and resized in the background as soon as they are
+  fetched, so pages open with images ready. Audio and video still stream
+  from their sites.
 - **Site icons** are looked up from each site's page about once a week.
 - Feeds on private network addresses are refused unless
   `VIGILUM_FETCH_ALLOW_PRIVATE=true`.

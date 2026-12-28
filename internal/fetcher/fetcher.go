@@ -49,8 +49,10 @@ type Fetcher struct {
 	interval time.Duration
 	workers  int
 	ua       string
-	log      zerolog.Logger
-	notifier Notifier
+
+	prefetcher ImagePrefetcher
+	log        zerolog.Logger
+	notifier   Notifier
 
 	mu       sync.Mutex
 	inflight map[int64]bool
@@ -231,6 +233,7 @@ func (f *Fetcher) fetch(ctx context.Context, feed *store.Feed) error {
 		log.Error().Err(err).Msg("Storing items failed")
 		return fail(errors.New("storing items failed"), 0)
 	}
+	f.prefetchItems(items)
 
 	res.Success = true
 	res.ETag = resp.Header.Get("ETag")
@@ -278,6 +281,44 @@ func readLimited(r io.Reader) ([]byte, error) {
 		return nil, errors.New("feed is larger than 10 MiB")
 	}
 	return b, nil
+}
+
+// ImagePrefetcher downloads images ahead of time (see imageproxy.Proxy).
+type ImagePrefetcher interface {
+	Prefetch(raw string, widths ...int)
+}
+
+// SetPrefetcher makes the fetcher queue the images of new and changed items
+// and site icons.
+func (f *Fetcher) SetPrefetcher(p ImagePrefetcher) { f.prefetcher = p }
+
+// Widths the web UI shows images at: list thumbnails and cards (320, 640),
+// the article (1280) and icons (64, 160 for card placeholders).
+var (
+	leadImageWidths = []int{320, 640, 1280}
+	iconWidths      = []int{64, 160}
+)
+
+// contentImages is how many images in an article body are prefetched.
+const contentImages = 5
+
+func (f *Fetcher) prefetchItems(items []*store.Item) {
+	if f.prefetcher == nil {
+		return
+	}
+	for _, it := range items {
+		if !it.Changed {
+			continue
+		}
+		if it.ImageURL != "" {
+			f.prefetcher.Prefetch(it.ImageURL, leadImageWidths...)
+		}
+		for _, src := range sanitize.ImageSources(it.Content, contentImages) {
+			if src != it.ImageURL {
+				f.prefetcher.Prefetch(src, 1280)
+			}
+		}
+	}
 }
 
 // UserAgent is the User-Agent Vigilum sends to websites.
