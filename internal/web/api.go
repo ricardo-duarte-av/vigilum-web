@@ -116,6 +116,21 @@ func (s *Server) imagePath(raw string, width int) string {
 	return s.images.URL(raw, width)
 }
 
+// mediaProxy is implemented by the image proxy, which also streams media.
+type mediaProxy interface {
+	MediaURL(raw string) string
+	ServeMedia(w http.ResponseWriter, r *http.Request)
+}
+
+// mediaPath is the proxied path for audio or video; "" if there is no
+// proxy or the URL is not http(s).
+func (s *Server) mediaPath(raw string) string {
+	if m, ok := s.images.(mediaProxy); ok {
+		return m.MediaURL(raw)
+	}
+	return ""
+}
+
 // --- Representations ---
 
 type apiUser struct {
@@ -146,6 +161,8 @@ type apiSubscription struct {
 	SiteURL       string `json:"site_url"`
 	Icon          string `json:"icon"`
 	Push          bool   `json:"push"`
+	ViewWeb       string `json:"view_web"`
+	ViewApp       string `json:"view_app"`
 	Unread        int    `json:"unread"`
 	LastSuccessAt int64  `json:"last_success_at"`
 	ErrorCount    int    `json:"error_count"`
@@ -156,6 +173,7 @@ type apiSubscription struct {
 func (s *Server) toSubscription(sub *store.Subscription) apiSubscription {
 	out := apiSubscription{
 		ID: sub.ID, FeedID: sub.FeedID, Title: sub.DisplayTitle(), CustomTitle: sub.Title, Push: sub.PushEnabled,
+		ViewWeb: sub.ViewWeb, ViewApp: sub.ViewApp,
 		Unread: sub.Unread, UpdatedAt: ms(sub.UpdatedAt),
 	}
 	if sub.FolderID != 0 {
@@ -169,24 +187,33 @@ func (s *Server) toSubscription(sub *store.Subscription) apiSubscription {
 	return out
 }
 
+// apiEnclosure is an attachment. For audio and video, url is the proxied
+// stream (a path on this server) and original_url the publisher's.
+type apiEnclosure struct {
+	URL         string `json:"url"`
+	OriginalURL string `json:"original_url"`
+	Type        string `json:"type,omitempty"`
+	Length      int64  `json:"length,omitempty"`
+}
+
 type apiEntry struct {
-	ID          int64             `json:"id"`
-	FeedID      int64             `json:"feed_id"`
-	Feed        string            `json:"feed"`
-	URL         string            `json:"url"`
-	Title       string            `json:"title"`
-	Author      string            `json:"author"`
-	Summary     string            `json:"summary"`
-	Content     *string           `json:"content,omitempty"`
-	Image       string            `json:"image"`
-	Icon        string            `json:"icon"`
-	Enclosures  []store.Enclosure `json:"enclosures"`
-	PublishedAt int64             `json:"published_at"`
-	Read        bool              `json:"read"`
-	Starred     bool              `json:"starred"`
-	ReadAt      int64             `json:"read_at"`
-	StarredAt   int64             `json:"starred_at"`
-	UpdatedAt   int64             `json:"updated_at"`
+	ID          int64          `json:"id"`
+	FeedID      int64          `json:"feed_id"`
+	Feed        string         `json:"feed"`
+	URL         string         `json:"url"`
+	Title       string         `json:"title"`
+	Author      string         `json:"author"`
+	Summary     string         `json:"summary"`
+	Content     *string        `json:"content,omitempty"`
+	Image       string         `json:"image"`
+	Icon        string         `json:"icon"`
+	Enclosures  []apiEnclosure `json:"enclosures"`
+	PublishedAt int64          `json:"published_at"`
+	Read        bool           `json:"read"`
+	Starred     bool           `json:"starred"`
+	ReadAt      int64          `json:"read_at"`
+	StarredAt   int64          `json:"starred_at"`
+	UpdatedAt   int64          `json:"updated_at"`
 }
 
 func (s *Server) toEntry(e *store.Entry, withContent bool) apiEntry {
@@ -194,12 +221,22 @@ func (s *Server) toEntry(e *store.Entry, withContent bool) apiEntry {
 		ID: e.ID, FeedID: e.FeedID, Feed: e.FeedTitle, URL: e.URL, Title: e.Title, Author: e.Author, Summary: e.Summary,
 		Image: s.imagePath(e.ImageURL, 0), Icon: s.imagePath(e.IconURL, 0), PublishedAt: ms(e.PublishedAt),
 		Read: e.Read(), Starred: e.Starred(), ReadAt: ms(e.ReadAt), StarredAt: ms(e.StarredAt), UpdatedAt: ms(e.UpdatedAt),
-		Enclosures: []store.Enclosure{},
+		Enclosures: []apiEnclosure{},
 	}
-	_ = json.Unmarshal([]byte(e.Enclosures), &out.Enclosures)
+	var encs []store.Enclosure
+	_ = json.Unmarshal([]byte(e.Enclosures), &encs)
+	for _, enc := range encs {
+		a := apiEnclosure{URL: enc.URL, OriginalURL: enc.URL, Type: enc.Type, Length: enc.Length}
+		if t := strings.ToLower(enc.Type); strings.HasPrefix(t, "audio/") || strings.HasPrefix(t, "video/") {
+			if p := s.mediaPath(enc.URL); p != "" {
+				a.URL = p
+			}
+		}
+		out.Enclosures = append(out.Enclosures, a)
+	}
 	if withContent {
-		// Images point at the proxy; links and media stay as published.
-		c := sanitize.RewriteImages(e.Content, s.imagePath)
+		// Images and audio/video point at the proxy; links stay as published.
+		c := sanitize.RewriteMedia(sanitize.RewriteImages(e.Content, s.imagePath), s.mediaPath)
 		out.Content = &c
 	}
 	return out
@@ -374,6 +411,8 @@ type subscriptionPatch struct {
 	FolderID *int64  `json:"folder_id"`
 	Title    *string `json:"title"`
 	Push     *bool   `json:"push"`
+	ViewWeb  *string `json:"view_web"`
+	ViewApp  *string `json:"view_app"`
 }
 
 func (s *Server) apiUpdateSubscription(w http.ResponseWriter, r *http.Request) {
@@ -402,17 +441,23 @@ func (s *Server) apiUpdateSubscription(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
-	folder, title, push := cur.FolderID, cur.Title, cur.PushEnabled
+	c := service.SubscriptionSettingsOf(cur)
 	if b.FolderID != nil {
-		folder = *b.FolderID
+		c.FolderID = *b.FolderID
 	}
 	if b.Title != nil {
-		title = *b.Title
+		c.Title = *b.Title
 	}
 	if b.Push != nil {
-		push = *b.Push
+		c.Push = *b.Push
 	}
-	if err := s.feeds.UpdateSubscription(r.Context(), u, id, folder, title, push); err != nil {
+	if b.ViewWeb != nil {
+		c.ViewWeb = *b.ViewWeb
+	}
+	if b.ViewApp != nil {
+		c.ViewApp = *b.ViewApp
+	}
+	if err := s.feeds.UpdateSubscription(r.Context(), u, id, c); err != nil {
 		s.apiFail(w, r, err)
 		return
 	}

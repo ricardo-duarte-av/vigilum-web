@@ -48,9 +48,20 @@ func imageSrcset(ctx context.Context, raw string, widths ...int) string {
 	return strings.Join(parts, ", ")
 }
 
-// articleHTML returns sanitized article content with images proxied.
+// articleHTML returns sanitized article content with images, audio and
+// video proxied.
 func articleHTML(ctx context.Context, content string) string {
-	return sanitize.RewriteImages(content, func(raw string, width int) string { return imageURL(ctx, raw, width) })
+	c := sanitize.RewriteImages(content, func(raw string, width int) string { return imageURL(ctx, raw, width) })
+	return sanitize.RewriteMedia(c, func(raw string) string { return mediaURL(ctx, raw) })
+}
+
+// mediaURL is the proxied address of audio or video ("" without a proxy:
+// the page's CSP only allows media from this server).
+func mediaURL(ctx context.Context, raw string) string {
+	if p, ok := ctx.Value(imagesKey{}).(interface{ MediaURL(string) string }); ok && p != nil {
+		return p.MediaURL(raw)
+	}
+	return ""
 }
 
 const iconWidth = 64

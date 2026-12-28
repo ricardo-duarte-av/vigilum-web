@@ -23,7 +23,7 @@ const (
 // readerCSP allows feed media from anywhere and the allow-listed embeds.
 // readerCSP: images come through the image proxy ('self'); audio and video
 // still stream from their sites, and only known players may be embedded.
-const readerCSP = "default-src 'self'; img-src 'self' data:; media-src https: http:; " +
+const readerCSP = "default-src 'self'; img-src 'self' data:; media-src 'self'; " +
 	"frame-src https://www.youtube-nocookie.com https://player.vimeo.com; style-src 'self'; script-src 'self'; " +
 	"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
@@ -39,6 +39,7 @@ func (s *Server) readerState(w http.ResponseWriter, r *http.Request, ov *service
 	q := r.URL.Query()
 	d := views.ReaderData{Overview: ov, Scope: views.Scope{Kind: "all", Title: "All articles"}, ShowAll: q.Get("show") == "all", Now: time.Now().UnixMilli()}
 	f := store.EntryFilter{Limit: pageSize + 1}
+	feedView := "" // the feed's own layout, if it has one
 	switch {
 	case q.Get("starred") == "1":
 		d.Scope = views.Scope{Kind: "starred", Title: "Starred"}
@@ -51,6 +52,7 @@ func (s *Server) readerState(w http.ResponseWriter, r *http.Request, ov *service
 		for _, sub := range allSubs(ov) {
 			if sub.FeedID == id {
 				d.Scope.Title = sub.DisplayTitle()
+				feedView = sub.ViewWeb
 			}
 		}
 		if d.Scope.Title == "" {
@@ -71,14 +73,22 @@ func (s *Server) readerState(w http.ResponseWriter, r *http.Request, ov *service
 	}
 	f.UnreadOnly = !d.ShowAll
 
-	d.View = "list"
-	if c, err := r.Cookie(viewCookie); err == nil && c.Value == "cards" {
-		d.View = "cards"
+	// Layout: the one picked on the page, else the feed's, else the last
+	// one picked. Picking one in a feed with its own layout is for this
+	// visit only; elsewhere it is remembered.
+	d.View = store.ViewList
+	if c, err := r.Cookie(viewCookie); err == nil && c.Value != "" && store.ValidView(c.Value) {
+		d.View = c.Value
 	}
-	if v := q.Get("view"); v == "list" || v == "cards" {
+	if feedView != "" {
+		d.View = feedView
+	}
+	if v := q.Get("view"); v != "" && store.ValidView(v) {
 		d.View = v
-		http.SetCookie(w, &http.Cookie{Name: viewCookie, Value: v, Path: "/", MaxAge: 365 * 24 * 3600,
-			HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode})
+		if feedView == "" {
+			http.SetCookie(w, &http.Cookie{Name: viewCookie, Value: v, Path: "/", MaxAge: 365 * 24 * 3600,
+				HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode})
+		}
 	}
 
 	if b := q.Get("before"); b != "" {
@@ -109,7 +119,6 @@ func nextPage(r *http.Request, entries []*store.Entry) ([]*store.Entry, string) 
 	last := entries[len(entries)-1]
 	q := r.URL.Query()
 	q.Del("partial")
-	q.Del("view")
 	q.Set("before", fmt.Sprintf("%d_%d", last.PublishedAt.UnixMilli(), last.ID))
 	return entries, "/?" + q.Encode()
 }
@@ -143,9 +152,12 @@ func (s *Server) handleReader(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Security-Policy", readerCSP)
 	if r.URL.Query().Get("partial") == "1" && isHTMX(r) {
-		if d.View == "cards" {
+		switch d.View {
+		case store.ViewCards:
 			s.render(w, r, http.StatusOK, views.CardItems(d.Entries, d.More, d.Now))
-		} else {
+		case store.ViewGallery:
+			s.render(w, r, http.StatusOK, views.GalleryItems(d.Entries, d.More))
+		default:
 			s.render(w, r, http.StatusOK, views.ListItems(d.Entries, d.More, d.Now))
 		}
 		return
@@ -304,7 +316,10 @@ func (s *Server) handleSubscriptionAction(w http.ResponseWriter, r *http.Request
 	var msg string
 	switch r.PathValue("action") {
 	case "update":
-		err = s.feeds.UpdateSubscription(r.Context(), u, id, formInt(r, "folder"), r.PostFormValue("title"), r.PostFormValue("push") == "1")
+		err = s.feeds.UpdateSubscription(r.Context(), u, id, service.SubscriptionSettings{
+			FolderID: formInt(r, "folder"), Title: r.PostFormValue("title"), Push: r.PostFormValue("push") == "1",
+			ViewWeb: r.PostFormValue("view_web"), ViewApp: r.PostFormValue("view_app"),
+		})
 		msg = "Subscription saved."
 	case "refresh":
 		err = s.feeds.RefreshFeed(r.Context(), u, id)

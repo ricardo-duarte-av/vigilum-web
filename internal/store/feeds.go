@@ -325,6 +325,18 @@ func (s *Store) DeleteFolder(ctx context.Context, userID, folderID int64) error 
 
 // --- Subscriptions ---
 
+// Article layouts a feed can be set to.
+const (
+	ViewList    = "list"
+	ViewCards   = "cards"
+	ViewGallery = "gallery"
+)
+
+// ValidView reports whether v is a layout, or empty (no preference).
+func ValidView(v string) bool {
+	return v == "" || v == ViewList || v == ViewCards || v == ViewGallery
+}
+
 type Subscription struct {
 	ID          int64
 	UserID      int64
@@ -332,7 +344,11 @@ type Subscription struct {
 	FolderID    int64 // 0: no folder
 	Title       string
 	PushEnabled bool
-	CreatedAt   time.Time
+	// ViewWeb and ViewApp are the feed's article layout on the web and in
+	// the apps (a View); empty follows the reader's own setting.
+	ViewWeb   string
+	ViewApp   string
+	CreatedAt time.Time
 	// UpdatedAt is when the subscription or its feed's metadata last changed.
 	UpdatedAt time.Time
 	Feed      *Feed
@@ -361,9 +377,9 @@ const backfillItems = 50
 func (s *Store) Subscribe(ctx context.Context, sub *Subscription) error {
 	sub.CreatedAt = time.Now()
 	return s.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
-		err := s.DB.QueryRow(ctx, `INSERT INTO subscriptions (user_id, feed_id, folder_id, title, push_enabled, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING id`,
-			sub.UserID, sub.FeedID, nullInt(sub.FolderID), sub.Title, sub.PushEnabled, sub.CreatedAt.UnixMilli()).Scan(&sub.ID)
+		err := s.DB.QueryRow(ctx, `INSERT INTO subscriptions (user_id, feed_id, folder_id, title, push_enabled, view_web, view_app, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING id`,
+			sub.UserID, sub.FeedID, nullInt(sub.FolderID), sub.Title, sub.PushEnabled, sub.ViewWeb, sub.ViewApp, sub.CreatedAt.UnixMilli()).Scan(&sub.ID)
 		if isUniqueViolation(err) {
 			return ErrAlreadySubscribed
 		} else if err != nil {
@@ -398,14 +414,14 @@ func (s *Store) Unsubscribe(ctx context.Context, userID, subID int64) error {
 }
 
 func (s *Store) UpdateSubscription(ctx context.Context, sub *Subscription) error {
-	return s.exec1(ctx, "UPDATE subscriptions SET folder_id=$3, title=$4, push_enabled=$5, updated_at=$6 WHERE id=$1 AND user_id=$2",
-		sub.ID, sub.UserID, nullInt(sub.FolderID), sub.Title, sub.PushEnabled, time.Now().UnixMilli())
+	return s.exec1(ctx, "UPDATE subscriptions SET folder_id=$3, title=$4, push_enabled=$5, view_web=$6, view_app=$7, updated_at=$8 WHERE id=$1 AND user_id=$2",
+		sub.ID, sub.UserID, nullInt(sub.FolderID), sub.Title, sub.PushEnabled, sub.ViewWeb, sub.ViewApp, time.Now().UnixMilli())
 }
 
 // ListSubscriptions returns the user's subscriptions with feed details and
 // unread counts.
 func (s *Store) ListSubscriptions(ctx context.Context, userID int64) ([]*Subscription, error) {
-	rows, err := s.DB.Query(ctx, `SELECT s.id, s.user_id, s.feed_id, s.folder_id, s.title, s.push_enabled, s.created_at,
+	rows, err := s.DB.Query(ctx, `SELECT s.id, s.user_id, s.feed_id, s.folder_id, s.title, s.push_enabled, s.view_web, s.view_app, s.created_at,
 		CASE WHEN s.updated_at > f.meta_updated_at THEN s.updated_at ELSE f.meta_updated_at END,
 		(SELECT COUNT(*) FROM entries e JOIN items i ON i.id=e.item_id WHERE e.user_id=s.user_id AND i.feed_id=s.feed_id AND e.read_at IS NULL),
 		`+prefixed("f", feedColumns)+`
@@ -421,7 +437,7 @@ func (s *Store) ListSubscriptions(ctx context.Context, userID int64) ([]*Subscri
 		var created, updated int64
 		var f Feed
 		var next, fetched, success, fcreated, iconChecked int64
-		if err := rows.Scan(&sub.ID, &sub.UserID, &sub.FeedID, &folder, &sub.Title, &sub.PushEnabled, &created, &updated, &sub.Unread,
+		if err := rows.Scan(&sub.ID, &sub.UserID, &sub.FeedID, &folder, &sub.Title, &sub.PushEnabled, &sub.ViewWeb, &sub.ViewApp, &created, &updated, &sub.Unread,
 			&f.ID, &f.URL, &f.SiteURL, &f.Title, &f.Description, &f.IconURL, &f.ETag, &f.LastModified,
 			&next, &fetched, &success, &f.ErrorCount, &f.LastError, &fcreated, &iconChecked); err != nil {
 			return nil, err

@@ -18,7 +18,7 @@ type ReaderData struct {
 	Overview *service.Overview
 	Scope    Scope
 	ShowAll  bool   // include read entries
-	View     string // list or cards
+	View     string // store.ViewList, ViewCards or ViewGallery
 	Entries  []*store.Entry
 	More     string // URL of the next page, empty at the end
 	UpTo     int64  // newest fetched_at shown, for "mark all read"
@@ -40,6 +40,7 @@ templ Reader(s Shell, d ReaderData) {
 						<nav class="segmented" aria-label="Layout">
 							<a href={ templ.SafeURL(readerURL(d.Scope, d.ShowAll, "list")) } class={ templ.KV("on", d.View == "list") }>List</a>
 							<a href={ templ.SafeURL(readerURL(d.Scope, d.ShowAll, "cards")) } class={ templ.KV("on", d.View == "cards") }>Cards</a>
+							<a href={ templ.SafeURL(readerURL(d.Scope, d.ShowAll, "gallery")) } class={ templ.KV("on", d.View == "gallery") }>Gallery</a>
 						</nav>
 						if d.Scope.Kind != "starred" && len(d.Entries) > 0 {
 							<form method="post" action="/entries/mark-all-read" class="inline">
@@ -54,6 +55,10 @@ templ Reader(s Shell, d ReaderData) {
 				</header>
 				if len(d.Entries) == 0 {
 					@emptyState(d)
+				} else if d.View == "gallery" {
+					<div class="gallery">
+						@GalleryItems(d.Entries, d.More)
+					</div>
 				} else if d.View == "cards" {
 					<div class="cards">
 						@CardItems(d.Entries, d.More, d.Now)
@@ -218,6 +223,32 @@ templ CardItems(entries []*store.Entry, more string, now int64) {
 	}
 }
 
+// GalleryItems renders images at their own proportions in columns, plus
+// the "load more" tile. Articles without an image show their title.
+templ GalleryItems(entries []*store.Entry, more string) {
+	for _, e := range entries {
+		<figure class={ "gallery-item", templ.KV("read", e.Read()) } id={ "e" + strconv.FormatInt(e.ID, 10) }>
+			<a href={ templ.SafeURL(itemURL(e.ID)) } title={ e.Title }>
+				if u := imageURL(ctx, e.ImageURL, 640); u != "" {
+					<img src={ u } srcset={ imageSrcset(ctx, e.ImageURL, 320, 640, 960) } sizes="(max-width: 40rem) 50vw, 18rem" alt={ e.Title } loading="lazy" decoding="async"/>
+				} else {
+					<span class="gallery-text">{ e.Title }</span>
+				}
+			</a>
+			<figcaption>
+				<span class="gallery-title">{ e.Title }</span>
+				@StarButton(e.ID, e.Starred())
+				@ReadButton(e.ID, e.Read())
+			</figcaption>
+		</figure>
+	}
+	if more != "" {
+		<div class="more">
+			@moreButton(more)
+		</div>
+	}
+}
+
 templ moreButton(url string) {
 	<a class="button tonal" href={ templ.SafeURL(url) } hx-get={ url + "&partial=1" } hx-target="closest .more" hx-swap="outerHTML">Load more</a>
 }
@@ -293,10 +324,10 @@ templ Article(s Shell, d ReaderData, e *store.Entry, enclosures []store.Enclosur
 				if len(enclosures) > 0 {
 					<section class="enclosures">
 						for _, enc := range enclosures {
-							if isAudio(enc.Type) {
-								<audio controls preload="none" src={ enc.URL }></audio>
-							} else if isVideo(enc.Type) {
-								<video controls preload="none" src={ enc.URL }></video>
+							if isAudio(enc.Type) && mediaURL(ctx, enc.URL) != "" {
+								<audio controls preload="none" src={ mediaURL(ctx, enc.URL) }></audio>
+							} else if isVideo(enc.Type) && mediaURL(ctx, enc.URL) != "" {
+								<video controls preload="none" src={ mediaURL(ctx, enc.URL) }></video>
 							}
 							<p><a href={ templ.URL(enc.URL) } target="_blank" rel="noopener noreferrer">{ enclosureLabel(enc) }</a></p>
 						}

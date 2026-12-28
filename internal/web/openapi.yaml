@@ -66,15 +66,22 @@ components:
         site_url: { type: string }
         icon: { type: string, description: "Image path of the site icon, or empty" }
         push: { type: boolean, description: "Notify about new articles" }
+        view_web: { $ref: "#/components/schemas/View" }
+        view_app: { $ref: "#/components/schemas/View" }
         unread: { type: integer }
         last_success_at: { type: integer, format: int64 }
         error_count: { type: integer }
         last_error: { type: string }
         updated_at: { type: integer, format: int64 }
+    View:
+      type: string
+      enum: ["", list, cards, gallery]
+      description: The feed's article layout on the web or in apps; empty follows the reader's own setting.
     Enclosure:
       type: object
       properties:
-        url: { type: string }
+        url: { type: string, description: "For audio and video, a path on this server that streams it (/media/…, Range supported); else as published" }
+        original_url: { type: string, description: "The publisher's URL" }
         type: { type: string }
         length: { type: integer, format: int64 }
     Entry:
@@ -233,7 +240,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, properties: { folder_id: { type: integer, format: int64, description: "0: no folder" }, title: { type: string }, push: { type: boolean } } }
+            schema: { type: object, properties: { folder_id: { type: integer, format: int64, description: "0: no folder" }, title: { type: string }, push: { type: boolean }, view_web: { $ref: "#/components/schemas/View" }, view_app: { $ref: "#/components/schemas/View" } } }
       responses: { "204": { $ref: "#/components/responses/NoContent" }, "404": { $ref: "#/components/responses/Error" } }
     delete:
       summary: Unsubscribe (starred articles are kept)

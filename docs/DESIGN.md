@@ -151,10 +151,22 @@ Feed content is untrusted. Policy based on bluemonday's UGC policy, extended:
 - Later: optional image proxy (privacy, mixed content).
 
 The web pages also send a strict `Content-Security-Policy`. Reader and
-article pages relax it only for `media-src` (any http/https origin) and
-`frame-src` (the embed allow-list); images stay `'self'` because they go
-through the image proxy, and scripts stay same-origin (htmx 2 is vendored
-and served by Vigilum).
+article pages relax it only for `frame-src` (the embed allow-list); images
+and media stay `'self'` because they go through the proxy, and scripts stay
+same-origin (htmx 2 is vendored and served by Vigilum).
+
+**Media proxy.** Audio and video (`<audio>`/`<video>` sources in content
+and audio/video enclosures) are served from `/media/<sig>/<url>`: signed
+like images (a different key context, so one cannot stand for the other),
+streamed without caching, Range and conditional headers passed both ways
+so players can seek, and only for audio, video or generic binary types.
+The API gives enclosures as the proxied `url` plus `original_url`.
+
+**Layouts.** The reader shows a list, cards, or a gallery (images at their
+own proportions in columns). Each subscription can preset its layout,
+separately for the web (`view_web`) and the apps (`view_app`); empty
+follows the reader's last choice. On the web, picking a layout in a feed
+that has one applies to that visit only.
 
 ### Image proxy
 

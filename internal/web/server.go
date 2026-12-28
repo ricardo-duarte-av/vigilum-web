@@ -127,6 +127,10 @@ func (s *Server) routes(mux *http.ServeMux) {
 		// Signed URLs, so no session is needed (the Android app and
 		// notifications can load them as well).
 		mux.Handle("GET /img/", s.images)
+		if m, ok := s.images.(mediaProxy); ok {
+			mux.HandleFunc("GET /media/", m.ServeMedia)
+			mux.HandleFunc("HEAD /media/", m.ServeMedia)
+		}
 	}
 
 	mux.HandleFunc("GET /healthz", s.handleHealthz)

@@ -128,8 +128,9 @@ or deleted.
   and removed after 30 days unused (`VIGILUM_IMAGE_CACHE_DAYS`). Proxy URLs
   are signed, so the server is not an open proxy. Images of new articles
   are downloaded and resized in the background as soon as they are
-  fetched, so pages open with images ready. Audio and video still stream
-  from their sites.
+  fetched, so pages open with images ready. Audio and video stream through
+  Vigilum too (`/media/…`, not cached, with seeking), so players never
+  contact the publisher.
 - **Site icons** are looked up from each site's page about once a week.
 - Feeds on private network addresses are refused unless
   `VIGILUM_FETCH_ALLOW_PRIVATE=true`.

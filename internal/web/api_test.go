@@ -294,11 +294,13 @@ func TestAppSignInAPIAndPush(t *testing.T) {
 		t.Fatalf("full sync: %+v", syncRes)
 	}
 	cursor := syncRes.Cursor
-	a.json("PATCH", "/api/v1/subscriptions/"+strconv.FormatInt(sub.ID, 10), map[string]any{"title": "Renamed"}, 204, nil)
+	a.json("PATCH", "/api/v1/subscriptions/"+strconv.FormatInt(sub.ID, 10), map[string]any{"title": "Renamed", "view_app": "gallery"}, 204, nil)
 	a.json("GET", "/api/v1/sync?content=false&cursor="+url.QueryEscape(cursor), nil, 200, &syncRes)
-	if syncRes.Full || len(syncRes.Subscriptions) != 1 || syncRes.Subscriptions[0].Title != "Renamed" {
+	if syncRes.Full || len(syncRes.Subscriptions) != 1 || syncRes.Subscriptions[0].Title != "Renamed" ||
+		syncRes.Subscriptions[0].ViewApp != "gallery" || syncRes.Subscriptions[0].ViewWeb != "" {
 		t.Fatalf("incremental sync: %+v", syncRes)
 	}
+	a.json("PATCH", "/api/v1/subscriptions/"+strconv.FormatInt(sub.ID, 10), map[string]any{"view_web": "mosaic"}, 400, nil)
 
 	// Push: register a UnifiedPush endpoint with this device's keys.
 	recv, _ := ecdh.P256().GenerateKey(nil)

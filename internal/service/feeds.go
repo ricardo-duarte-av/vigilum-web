@@ -87,16 +87,35 @@ func (f *Feeds) Unsubscribe(ctx context.Context, u *store.User, subID int64) err
 	return f.changed(u, f.store.Unsubscribe(ctx, u.ID, subID))
 }
 
-// UpdateSubscription changes a subscription's folder, title and push flag.
-func (f *Feeds) UpdateSubscription(ctx context.Context, u *store.User, subID, folderID int64, title string, push bool) error {
-	if err := f.checkFolder(ctx, u, folderID); err != nil {
+// SubscriptionSettings are what a user can change about a subscription.
+type SubscriptionSettings struct {
+	FolderID int64
+	Title    string
+	Push     bool
+	// ViewWeb and ViewApp: a store.View* layout, or "" for none.
+	ViewWeb, ViewApp string
+}
+
+// SubscriptionSettingsOf returns a subscription's current settings.
+func SubscriptionSettingsOf(sub *store.Subscription) SubscriptionSettings {
+	return SubscriptionSettings{FolderID: sub.FolderID, Title: sub.Title, Push: sub.PushEnabled, ViewWeb: sub.ViewWeb, ViewApp: sub.ViewApp}
+}
+
+// UpdateSubscription changes a subscription's settings.
+func (f *Feeds) UpdateSubscription(ctx context.Context, u *store.User, subID int64, c SubscriptionSettings) error {
+	if err := f.checkFolder(ctx, u, c.FolderID); err != nil {
 		return err
 	}
-	title = strings.TrimSpace(title)
+	title := strings.TrimSpace(c.Title)
 	if len(title) > 200 {
 		return ValidationError{"title is too long"}
 	}
-	return f.changed(u, f.store.UpdateSubscription(ctx, &store.Subscription{ID: subID, UserID: u.ID, FolderID: folderID, Title: title, PushEnabled: push}))
+	if !store.ValidView(c.ViewWeb) || !store.ValidView(c.ViewApp) {
+		return ValidationError{"unknown layout"}
+	}
+	return f.changed(u, f.store.UpdateSubscription(ctx, &store.Subscription{
+		ID: subID, UserID: u.ID, FolderID: c.FolderID, Title: title, PushEnabled: c.Push, ViewWeb: c.ViewWeb, ViewApp: c.ViewApp,
+	}))
 }
 
 // RefreshFeed asks the fetcher to fetch a subscribed feed at its next pass.

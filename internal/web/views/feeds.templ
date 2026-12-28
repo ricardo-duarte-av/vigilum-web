@@ -123,6 +123,19 @@ templ folderSelect(name string, folders []*store.Folder, selected int64) {
 	</label>
 }
 
+// viewSelect picks a feed's article layout; "Default" follows the reader.
+templ viewSelect(name, label, selected string) {
+	<label>
+		{ label }
+		<select name={ name }>
+			<option value="" selected?={ selected == "" }>Default</option>
+			<option value="list" selected?={ selected == "list" }>List</option>
+			<option value="cards" selected?={ selected == "cards" }>Cards</option>
+			<option value="gallery" selected?={ selected == "gallery" }>Gallery</option>
+		</select>
+	</label>
+}
+
 templ subRow(sub *store.Subscription, folders []*store.Folder, now int64) {
 	<li class="sub">
 		<div class="sub-head">
@@ -139,6 +152,8 @@ templ subRow(sub *store.Subscription, folders []*store.Folder, now int64) {
 		<form method="post" action={ templ.SafeURL(subURL(sub.ID)) } class="row">
 			<label class="grow">Title <input name="title" value={ sub.Title } placeholder={ sub.Feed.Title } maxlength="200"/></label>
 			@folderSelect("folder", folders, sub.FolderID)
+			@viewSelect("view_web", "Web layout", sub.ViewWeb)
+			@viewSelect("view_app", "App layout", sub.ViewApp)
 			<label class="check"><input type="checkbox" name="push" value="1" checked?={ sub.PushEnabled }/> Notify</label>
 			<button type="submit" class="tonal small">Save</button>
 		</form>

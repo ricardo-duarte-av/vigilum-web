@@ -59,6 +59,8 @@ var (
 )
 
 type Proxy struct {
+	// stream fetches media: no overall timeout, so long episodes play.
+	stream *http.Client
 	key    []byte
 	dir    string
 	maxAge time.Duration
@@ -93,7 +95,7 @@ func New(key []byte, dir string, maxAge time.Duration, allowPrivate bool, userAg
 		return nil, fmt.Errorf("creating image cache directory: %w", err)
 	}
 	return &Proxy{
-		key: key, dir: dir, maxAge: maxAge, client: safehttp.NewClient(allowPrivate), ua: userAgent,
+		key: key, dir: dir, maxAge: maxAge, client: safehttp.NewClient(allowPrivate), stream: streamClient(allowPrivate), ua: userAgent,
 		log: log.With().Str("component", "imageproxy").Logger(), fails: map[string]time.Time{},
 		queue: make(chan prefetchJob, prefetchQueue),
 	}, nil
@@ -527,3 +529,9 @@ func IsProxied(u string) bool { return strings.HasPrefix(u, PathPrefix) }
 
 // ParseKey decodes a hex key from settings.
 func ParseKey(s string) ([]byte, error) { return hex.DecodeString(s) }
+
+func streamClient(allowPrivate bool) *http.Client {
+	c := safehttp.NewClient(allowPrivate)
+	c.Timeout = 0
+	return c
+}
