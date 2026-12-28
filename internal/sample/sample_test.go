@@ -46,13 +46,13 @@ func TestSampleFeed(t *testing.T) {
 		"/sample/img/pixel.png": "image/png", "/sample/media/tone.wav": "audio/wav",
 	} {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", path, nil))
 		if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), typ) {
 			t.Fatalf("%s: %d %s", path, rec.Code, rec.Header().Get("Content-Type"))
 		}
 	}
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/sample/img/nope.png", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", "/sample/img/nope.png", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown image: %d", rec.Code)
 	}
