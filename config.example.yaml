@@ -6,13 +6,17 @@ server:
   public_url: https://vigilum.example.org
 
 database:
-  # sqlite or postgres
+  # SQLite (default). The path is relative to the working directory; keep
+  # ?_txlock=immediate. In the Docker image use file:/data/vigilum.db?_txlock=immediate
   type: sqlite
-  # SQLite: file:/data/vigilum.db?_txlock=immediate
-  # Postgres: postgres://vigilum:password@localhost/vigilum?sslmode=disable
   uri: file:vigilum.db?_txlock=immediate
   max_open_conns: 5
   max_idle_conns: 2
+
+  # Postgres: replace the two lines above with
+  # type: postgres
+  # uri: postgres://vigilum:password@localhost:5432/vigilum?sslmode=disable
+  # and raise max_open_conns (e.g. 20) if you like.
 
 logging:
   level: info

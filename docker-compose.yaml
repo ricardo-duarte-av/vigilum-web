@@ -1,6 +1,12 @@
-# Sample deployment: Vigilum + Postgres.
-#   cp .env.sample .env   # then edit it
+# Sample deployment: Vigilum with SQLite (the default).
+# For Postgres, use docker-compose.postgres.yaml instead.
+#
+#   cp .env.sample .env          # then edit it
+#   mkdir -p data
+#   sudo chown 1000:1000 data    # the container runs as UID/GID 1000
 #   docker compose up -d
+#
+# The database is ./data/vigilum.db (plus -wal/-shm files while running).
 # Put a TLS reverse proxy (Caddy, Traefik, nginx…) in front of port 8080.
 
 services:
@@ -8,30 +14,9 @@ services:
     image: ghcr.io/ricardo-duarte-av/vigilum-web:latest
     restart: unless-stopped
     env_file: .env
-    environment:
-      VIGILUM_DB_TYPE: postgres
-      VIGILUM_DB_URI: postgres://vigilum:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/vigilum?sslmode=disable
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
       - ./data:/data
       # Firebase service account for FCM push (optional):
       # - ./secrets/fcm-service-account.json:/run/secrets/fcm.json:ro
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-  postgres:
-    image: postgres:19-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: vigilum
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: vigilum
-    volumes:
-      - ./postgres:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U vigilum -d vigilum"]
-      interval: 10s
-      timeout: 5s
-      retries: 5

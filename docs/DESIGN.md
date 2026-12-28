@@ -265,8 +265,9 @@ planned yet.
   `matrix` (later), `logging`.
 - Container image `ghcr.io/ricardo-duarte-av/vigilum-web`, built by GitHub
   Actions on **every push** (tags: branch name, short SHA, `latest` on `main`,
-  semver on `v*` tags), **linux/amd64 only**. Sample `docker-compose.yaml` (Vigilum + Postgres) and
-  `.env.sample` in the repo root.
+  semver on `v*` tags), **linux/amd64 only**. Sample `docker-compose.yaml` (SQLite, the default),
+  `docker-compose.postgres.yaml` (Vigilum + Postgres) and `.env.sample` in the
+  repo root.
 - SQLite support uses `mattn/go-sqlite3` (via mautrix's `dbutil`), so builds
   need cgo; the Dockerfile handles it.
 - Migrations run on start (and via `vigilum migrate`).

@@ -4,4 +4,4 @@
 data
 *.db
 *.db-*
-docker-compose.yaml
+docker-compose*.yaml
