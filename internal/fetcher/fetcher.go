@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mmcdole/gofeed"
@@ -57,7 +58,13 @@ type Fetcher struct {
 	mu       sync.Mutex
 	inflight map[int64]bool
 	hosts    map[string]bool
+
+	// Counters for the periodic summary in the log.
+	nFetched, nUnchanged, nFailed, nNew atomic.Int64
 }
+
+// summaryEvery is how often Run logs fetch totals at info level.
+const summaryEvery = time.Hour
 
 func New(st *store.Store, cfg config.Config, notifier Notifier, log zerolog.Logger) *Fetcher {
 	return &Fetcher{
@@ -79,7 +86,12 @@ func (f *Fetcher) Run(ctx context.Context) {
 	sem := make(chan struct{}, f.workers)
 	t := time.NewTicker(tick)
 	defer t.Stop()
+	nextSummary := time.Now().Add(summaryEvery)
 	for {
+		if time.Now().After(nextSummary) {
+			nextSummary = time.Now().Add(summaryEvery)
+			f.logSummary()
+		}
 		feeds, err := f.store.DueFeeds(ctx, time.Now(), f.workers*4)
 		if err != nil && ctx.Err() == nil {
 			f.log.Error().Err(err).Msg("Listing due feeds failed")
@@ -162,7 +174,14 @@ func (f *Fetcher) fetch(ctx context.Context, feed *store.Feed) error {
 		res.Error = err.Error()
 		backoff := f.interval << min(feed.ErrorCount+1, 6)
 		res.NextFetchAt = now.Add(jitter(min(max(backoff, retryAfter), maxInterval)))
-		log.Debug().Err(err).Time("next", res.NextFetchAt).Msg("Fetch failed")
+		f.nFailed.Add(1)
+		// Warn when a feed starts failing; repeats are debug, the daily
+		// admin report covers feeds that keep failing.
+		e := log.Debug()
+		if feed.ErrorCount == 0 {
+			e = log.Warn()
+		}
+		e.Err(err).Int("errors_in_row", feed.ErrorCount+1).Time("next", res.NextFetchAt).Msg("Fetch failed")
 		if rerr := f.store.RecordFetch(context.WithoutCancel(ctx), res); rerr != nil {
 			log.Error().Err(rerr).Msg("Recording fetch failed")
 		}
@@ -194,6 +213,9 @@ func (f *Fetcher) fetch(ctx context.Context, feed *store.Feed) error {
 		if err := f.store.RecordFetch(ctx, res); err != nil {
 			return err
 		}
+		f.nFetched.Add(1)
+		f.nUnchanged.Add(1)
+		f.logRecovered(log, feed)
 		f.updateIcon(ctx, feed, "", "")
 		return nil
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable:
@@ -250,8 +272,38 @@ func (f *Fetcher) fetch(ctx context.Context, feed *store.Feed) error {
 	if len(perUser) > 0 && f.notifier != nil && !feed.LastSuccessAt.IsZero() {
 		f.notifier.NewEntries(ctx, perUser)
 	}
-	log.Debug().Int("items", len(items)).Int("users_notified", len(perUser)).Msg("Feed fetched")
+	f.nFetched.Add(1)
+	f.logRecovered(log, feed)
+	newItems := map[int64]bool{}
+	for _, ids := range perUser {
+		for _, id := range ids {
+			newItems[id] = true
+		}
+	}
+	f.nNew.Add(int64(len(newItems)))
+	if len(newItems) > 0 {
+		log.Info().Int("new", len(newItems)).Int("subscribers", len(perUser)).Msg("New articles")
+	} else {
+		log.Debug().Int("items", len(items)).Msg("Feed fetched, nothing new")
+	}
 	return nil
+}
+
+func (f *Fetcher) logRecovered(log zerolog.Logger, feed *store.Feed) {
+	if feed.ErrorCount > 0 {
+		log.Info().Int("errors_before", feed.ErrorCount).Msg("Feed is working again")
+	}
+}
+
+// logSummary logs and resets the fetch counters.
+func (f *Fetcher) logSummary() {
+	fetched, failed := f.nFetched.Swap(0), f.nFailed.Swap(0)
+	unchanged, newItems := f.nUnchanged.Swap(0), f.nNew.Swap(0)
+	if fetched+failed == 0 {
+		return
+	}
+	f.log.Info().Int64("fetched", fetched).Int64("unchanged", unchanged).Int64("failed", failed).
+		Int64("new_articles", newItems).Dur("period", summaryEvery).Msg("Fetch summary")
 }
 
 // nextInterval is the configured interval, stretched (up to 6 h) if the

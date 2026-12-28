@@ -65,6 +65,7 @@ func (s *Server) withSession(next http.Handler) http.Handler {
 			s.serverError(w, r, err)
 			return
 		}
+		setLogUser(r, u.ID)
 		ctx := context.WithValue(r.Context(), userKey, u)
 		ctx = context.WithValue(ctx, sessionKey, c.Value)
 		next.ServeHTTP(w, r.WithContext(ctx))

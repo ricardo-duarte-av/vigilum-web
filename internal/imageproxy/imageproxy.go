@@ -488,7 +488,7 @@ func (p *Proxy) sweep(cutoff time.Time) {
 		return nil
 	})
 	if removed > 0 {
-		p.log.Debug().Int("files", removed).Msg("Removed unused cached images")
+		p.log.Info().Int("files", removed).Msg("Removed unused cached images")
 	}
 }
 

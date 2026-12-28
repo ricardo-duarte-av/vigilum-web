@@ -154,9 +154,13 @@ func (n *Notifier) flush(userID int64) {
 		return
 	}
 	body := n.BuildPayload(entries)
+	sent := 0
 	for _, d := range devices {
-		_ = n.sendTo(ctx, d, body, UrgencyHigh)
+		if n.sendTo(ctx, d, body, UrgencyHigh) == nil {
+			sent++
+		}
 	}
+	n.log.Info().Int64("user_id", userID).Int("articles", len(entries)).Int("devices", len(devices)).Int("delivered", sent).Msg("Push sent")
 }
 
 // BuildPayload makes an "entries" payload for the newest entries that fits
@@ -207,7 +211,11 @@ func (n *Notifier) BuildPayload(entries []*store.Entry) []byte {
 // SendTest pushes a "test" payload to one device.
 func (n *Notifier) SendTest(ctx context.Context, d *store.PushDevice) error {
 	body, _ := json.Marshal(Payload{Type: "test"})
-	return n.sendTo(ctx, d, body, UrgencyHigh)
+	err := n.sendTo(ctx, d, body, UrgencyHigh)
+	if err == nil {
+		n.log.Info().Int64("device_id", d.ID).Str("kind", d.Kind).Msg("Test push sent")
+	}
+	return err
 }
 
 func (n *Notifier) sendTo(ctx context.Context, d *store.PushDevice, plaintext []byte, urgency Urgency) error {
@@ -229,6 +237,7 @@ func (n *Notifier) sendTo(ctx context.Context, d *store.PushDevice, plaintext []
 	switch {
 	case err == nil:
 		_, _ = n.store.RecordPushResult(ctx, d.ID, true)
+		log.Debug().Int("bytes", len(body)).Msg("Push delivered")
 		return nil
 	case errors.Is(err, ErrGone):
 		log.Info().Msg("Push registration is gone; removing device")

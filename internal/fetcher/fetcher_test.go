@@ -282,3 +282,73 @@ func TestFirstFetchDoesNotNotify(t *testing.T) {
 		t.Errorf("backlog not stored: %d entries", len(entries))
 	}
 }
+
+func TestFetchLogging(t *testing.T) {
+	ctx := context.Background()
+	var down atomic.Bool
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/feed.xml" {
+			http.NotFound(w, r)
+			return
+		}
+		if down.Load() {
+			http.Error(w, "oops", http.StatusInternalServerError)
+			return
+		}
+		// A new item on every successful fetch.
+		i := n.Add(1)
+		_, _ = fmt.Fprintf(w, `<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>
+			<item><title>i%d</title><guid>g%d</guid><link>http://%s/%d</link></item></channel></rss>`, i, i, r.Host, i)
+	}))
+	defer srv.Close()
+	st := newTestStore(t)
+	u := &store.User{Email: "u@example.org"}
+	_ = st.CreateUser(ctx, u)
+	feed, _, _ := st.GetOrCreateFeed(ctx, srv.URL+"/feed.xml")
+	_ = st.Subscribe(ctx, &store.Subscription{UserID: u.ID, FeedID: feed.ID})
+
+	var buf syncBuffer
+	cfg := config.Default()
+	cfg.Fetcher.AllowPrivate = true
+	f := New(st, cfg, nil, zerolog.New(&buf).Level(zerolog.InfoLevel))
+	fetch := func() {
+		feed, _ = st.GetFeed(ctx, feed.ID)
+		_ = f.FetchNow(ctx, feed)
+	}
+	fetch()
+	down.Store(true)
+	fetch()
+	fetch()
+	down.Store(false)
+	fetch()
+	f.logSummary()
+
+	out := buf.String()
+	for _, want := range []string{`"new":1,"subscribers":1,"message":"New articles"`, `"level":"warn"`, `"errors_in_row":1`,
+		`"errors_before":2,"message":"Feed is working again"`, `"fetched":2,"unchanged":0,"failed":2,"new_articles":2`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %s:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, `"errors_in_row":2`) {
+		t.Errorf("repeated failure logged at info or above:\n%s", out)
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}

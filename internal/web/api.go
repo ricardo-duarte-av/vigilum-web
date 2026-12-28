@@ -73,6 +73,7 @@ func (s *Server) api(h http.HandlerFunc) http.HandlerFunc {
 			s.apiFail(w, r, err)
 			return
 		}
+		setLogUser(r, u.ID)
 		ctx := context.WithValue(r.Context(), userKey, u)
 		ctx = context.WithValue(ctx, grantKey, g)
 		h(w, r.WithContext(ctx))

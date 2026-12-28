@@ -22,6 +22,8 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request, u *store.User, n
 		return
 	}
 	s.setSessionCookie(w, token, expires)
+	setLogUser(r, u.ID)
+	s.log.Info().Int64("user_id", u.ID).Str("ip", s.clientIP(r)).Msg("User signed in")
 	http.Redirect(w, r, safeNext(next), http.StatusSeeOther)
 }
 
@@ -133,6 +135,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusForbidden, "Please verify your email address first. We sent you a new link.")
 	case errors.Is(err, service.ErrInvalidCredentials), errors.Is(err, service.ErrAccountDisabled):
 		s.authFailures.Add(keys...)
+		s.log.Warn().Str("ip", s.clientIP(r)).Bool("disabled", errors.Is(err, service.ErrAccountDisabled)).Msg("Sign-in failed")
 		msg, _ := userError(err)
 		fail(http.StatusUnauthorized, msg)
 	case err != nil:

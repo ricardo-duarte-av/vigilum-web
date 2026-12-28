@@ -152,7 +152,10 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 	errCh := make(chan error, 1)
 	go func() {
 		log.Info().Str("listen", cfg.Server.Listen).Str("public_url", cfg.Server.PublicURL).
-			Str("version", version.Version).Msg("Vigilum is starting")
+			Str("version", version.Version).Str("database", cfg.Database.Type).
+			Bool("sso", cfg.OIDC.Enabled()).Bool("smtp", sender.Enabled()).
+			Str("fcm_project", notifier.FCMProjectID()).Bool("unifiedpush", notifier.UnifiedPushEnabled()).
+			Msg("Vigilum is starting")
 		errCh <- srv.ListenAndServe()
 	}()
 

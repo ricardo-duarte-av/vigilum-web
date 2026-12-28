@@ -87,7 +87,7 @@ func (s *smtpSender) Send(msg Message) {
 			s.log.Error().Err(err).Str("subject", msg.Subject).Msg("Sending email failed")
 			return
 		}
-		s.log.Debug().Str("subject", msg.Subject).Msg("Email sent")
+		s.log.Info().Str("subject", msg.Subject).Msg("Email sent")
 	}()
 }
 

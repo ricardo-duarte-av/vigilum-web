@@ -108,7 +108,7 @@ func New(cfg config.Config, d Deps, log zerolog.Logger) *Server {
 		// Allow form posts from the public origin even if a proxy rewrites Host.
 		_ = cop.AddTrustedOrigin(u.Scheme + "://" + u.Host)
 	}
-	s.handler = s.securityHeaders(cop.Handler(s.withSession(s.setupGate(mux))))
+	s.handler = s.accessLog(s.securityHeaders(cop.Handler(s.withSession(s.setupGate(mux)))))
 	return s
 }
 
