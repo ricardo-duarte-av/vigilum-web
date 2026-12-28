@@ -303,6 +303,19 @@ paths:
         - { name: content, in: query, schema: { type: boolean, default: true } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Sync" } } } }
+  /events:
+    get:
+      summary: Live change notifications (Server-Sent Events)
+      description: |
+        A text/event-stream that says *that* something changed, without
+        data: `event: changed` (read/star, subscriptions, folders) or
+        `event: new` (articles fetched). Answer with an incremental
+        `/sync`. Comment lines (`: ping`) arrive every 25 s; the server
+        ends the stream after 30 minutes, so reconnect (honour `retry:`).
+        At most 32 streams per user (429 beyond).
+      responses:
+        "200": { description: Event stream, content: { text/event-stream: {} } }
+        "429": { description: Too many open streams }
   /opml:
     get:
       summary: Export subscriptions

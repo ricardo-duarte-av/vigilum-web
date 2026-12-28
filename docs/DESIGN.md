@@ -382,8 +382,10 @@ another tab, the fetcher — without a reload:
   in place and shows a "3 new articles" link instead of moving the list.
 - Asking for state rather than sending it in events keeps pages right
   after a mark-all (no ids) or a missed event, and keeps the hub trivial.
+- Apps use the same stream at `GET /api/v1/events` with their access
+  token, and answer events with an incremental `/sync`.
 - The hub is in memory: with several server instances, each only sees
-  changes made through itself. Both endpoints log at debug level.
+  changes made through itself. These endpoints log at debug level.
 
 ## 10. Matrix bot (milestone 5)
 

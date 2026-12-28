@@ -206,6 +206,7 @@ func (s *Server) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/subscriptions/{id}/refresh", s.api(s.apiRefreshSubscription))
 	mux.HandleFunc("GET /api/v1/entries", s.api(s.apiEntries))
 	mux.HandleFunc("PATCH /api/v1/entries", s.api(s.apiUpdateEntries))
+	mux.HandleFunc("GET /api/v1/events", s.api(s.handleEvents))
 	mux.HandleFunc("GET /api/v1/entries/{id}", s.api(s.apiEntry))
 	mux.HandleFunc("POST /api/v1/entries/mark-all-read", s.api(s.apiMarkAllRead))
 	mux.HandleFunc("GET /api/v1/sync", s.api(s.apiSync))

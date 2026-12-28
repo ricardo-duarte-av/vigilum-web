@@ -24,7 +24,7 @@ const (
 	liveMaxIDs = 500
 )
 
-// GET /events (signed-in users).
+// GET /events (web session) and GET /api/v1/events (app access token).
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	if u == nil {

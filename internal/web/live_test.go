@@ -37,42 +37,9 @@ func TestLiveUpdates(t *testing.T) {
 	r, _ = env.do(env.client(false), "GET", "/live/state", nil)
 	expect(t, r, http.StatusUnauthorized)
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", env.srv.URL+"/events", nil)
-	resp, err := c.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/event-stream" {
-		t.Fatalf("events: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
-	}
-	lines := make(chan string, 32)
-	go func() {
-		defer close(lines)
-		sc := bufio.NewScanner(resp.Body)
-		for sc.Scan() {
-			lines <- sc.Text()
-		}
-	}()
-	waitLine := func(want string) {
-		t.Helper()
-		deadline := time.After(5 * time.Second)
-		for {
-			select {
-			case l, ok := <-lines:
-				if !ok {
-					t.Fatalf("stream ended before %q", want)
-				}
-				if l == want {
-					return
-				}
-			case <-deadline:
-				t.Fatalf("no %q on the stream", want)
-			}
-		}
-	}
+	req, _ := http.NewRequestWithContext(t.Context(), "GET", env.srv.URL+"/events", nil)
+	lines := openStream(t, c, req)
+	waitLine := func(want string) { t.Helper(); waitForLine(t, lines, want) }
 	waitLine(": connected")
 
 	// A change made anywhere (here: the web's star button) reaches the stream.
@@ -127,5 +94,48 @@ func TestLiveUpdates(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("stream still open after shutdown")
+	}
+}
+
+// openStream starts an event stream and returns its lines.
+func openStream(t *testing.T, c *http.Client, req *http.Request) <-chan string {
+	t.Helper()
+	ctx, cancel := context.WithCancel(req.Context())
+	t.Cleanup(cancel)
+	resp, err := c.Do(req.WithContext(ctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("events: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	lines := make(chan string, 32)
+	go func() {
+		defer close(lines)
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+	}()
+	return lines
+}
+
+// waitForLine reads lines until want, failing after 5 seconds.
+func waitForLine(t *testing.T, lines <-chan string, want string) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				t.Fatalf("stream ended before %q", want)
+			}
+			if l == want {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("no %q on the stream", want)
+		}
 	}
 }

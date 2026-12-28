@@ -271,7 +271,16 @@ func TestAppSignInAPIAndPush(t *testing.T) {
 	if full.Content == nil || !strings.Contains(*full.Content, `src="/img/`) || strings.Contains(*full.Content, feed.URL) || full.Read {
 		t.Fatalf("entry: %+v", full)
 	}
+	// The app's own event stream (bearer token) hears its changes.
+	if r, _ := (&app{t: t, env: env}).call("GET", "/api/v1/events", nil); r.StatusCode != 401 {
+		t.Fatalf("events without a token: %d", r.StatusCode)
+	}
+	evReq, _ := http.NewRequestWithContext(t.Context(), "GET", env.srv.URL+"/api/v1/events", nil)
+	evReq.Header.Set("Authorization", "Bearer "+a.access)
+	events := openStream(t, http.DefaultClient, evReq)
+	waitForLine(t, events, ": connected")
 	a.json("PATCH", "/api/v1/entries", map[string]any{"ids": []int64{alphaID}, "read": true, "starred": true}, 204, nil)
+	waitForLine(t, events, "event: changed")
 	var counts apiCounts
 	a.json("GET", "/api/v1/counts", nil, 200, &counts)
 	if counts.Unread != 1 || counts.Starred != 1 || counts.Feeds[sub.FeedID] != 1 || counts.Folders[folder.ID] != 1 {
