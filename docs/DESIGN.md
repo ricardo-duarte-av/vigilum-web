@@ -233,32 +233,62 @@ password.
 "link @user:server to this account" → bot confirms in the room. No credentials
 are ever sent in Matrix.
 
-## 8. REST API (v1, outline)
+## 8. REST API (v1)
 
-Full OpenAPI spec is written with milestone 3, when the handlers exist.
+The spec is [internal/web/openapi.yaml](../internal/web/openapi.yaml), served at
+`/api/v1/openapi.yaml`; a test checks that every path in it is routed.
 
 ```
-GET    /.well-known/vigilum            server info: version, auth endpoints,
+GET    /.well-known/vigilum            server info: version, OAuth endpoints,
                                        registration mode, push providers
-GET    /oauth/authorize
-POST   /oauth/token
-POST   /oauth/revoke
+GET    /oauth/authorize                consent page (web session; login first)
+POST   /oauth/token                    authorization_code (PKCE S256) | refresh_token
+POST   /oauth/revoke                   RFC 7009; signs the app out
 
 GET    /api/v1/me
+GET    /api/v1/counts                  unread/starred, per feed and folder
 GET    /api/v1/folders                 POST, PATCH /{id}, DELETE /{id}
-GET    /api/v1/subscriptions           POST (url, with discovery), PATCH /{id}, DELETE /{id}
-GET    /api/v1/entries                 ?status=unread|read|all &starred &feed &folder
-                                       &cursor &limit (cursor pagination)
-GET    /api/v1/entries/{id}
-PATCH  /api/v1/entries                 bulk: mark read/unread, star/unstar
-POST   /api/v1/entries/mark-all-read   scope (all/feed/folder) + "up to" timestamp
-GET    /api/v1/sync?since=<cursor>     changes since cursor, for the app's offline cache
-GET    /api/v1/counts                  unread counts per feed/folder
-GET    /api/v1/opml                    export
-POST   /api/v1/opml                    import
-POST   /api/v1/push/devices            register FCM token or UnifiedPush endpoint
-DELETE /api/v1/push/devices/{id}
+GET    /api/v1/subscriptions           POST (url, with discovery), PATCH /{id}, DELETE /{id},
+                                       POST /{id}/refresh
+GET    /api/v1/entries                 ?status=unread|all &starred &feed_id &folder_id
+                                       &before=<next> &limit (keyset pages, no content)
+GET    /api/v1/entries/{id}            with content; does not mark read
+PATCH  /api/v1/entries                 bulk: ids + read and/or starred
+POST   /api/v1/entries/mark-all-read   feed_id | folder_id | starred, up_to
+GET    /api/v1/sync?cursor=&limit=&content=
+GET    /api/v1/opml                    export; POST imports
+PUT    /api/v1/push                    register this app's FCM token / UP endpoint + keys
+DELETE /api/v1/push
+POST   /api/v1/push/test
 ```
+
+- Bearer tokens are opaque; only SHA-256 hashes are stored. Access 1 h,
+  refresh 90 days, rotated on each use; presenting a used refresh token
+  deletes the whole grant (the app must sign in again). One grant per app
+  installation, listed on the account page under *Connected apps*, where it
+  can be signed out. Password resets, disabling a user and an admin password
+  reset sign out all apps.
+- Errors: `{"error": "<code>", "message": "…"}` with a matching status.
+- Times are Unix ms. Image fields and `src` in content are proxy paths
+  (`/img/…`); `?w=` picks a thumbnail width.
+- Entry lists, single entries and sync are gzip-compressed when the client
+  accepts it.
+
+### Sync
+
+Every change bumps an `updated_at` (entries per user, subscriptions,
+folders, feed metadata); deletions of folders and subscriptions are logged in
+`deletions` for 90 days. The cursor holds a position (`updated_at`, id) and
+is opaque to the app.
+
+- No cursor, a bad one, or one older than the deletion log: **full** sync —
+  all folders and subscriptions, and entries that are unread, starred or from
+  the last 14 days. The app replaces its cache.
+- Otherwise: everything changed after the position, oldest first, in pages
+  (`more`). The app upserts, and removes deleted ids; a deleted subscription
+  also removes its unstarred entries.
+- When caught up, the cursor is set 30 s in the past, so writes still in
+  flight are not missed; changes may therefore repeat and are idempotent.
 
 ## 9. Notifications
 
@@ -272,30 +302,66 @@ through FCM. The app therefore supports three modes, chosen per account:
 | Mode | When | How |
 |---|---|---|
 | `fcm` | Server advertises FCM with the app's Firebase project id | Server sends an FCM data message. |
-| `unifiedpush` | A UnifiedPush distributor is installed and the user picks it | Server POSTs to the device's endpoint (RFC 8291 encrypted). |
+| `unifiedpush` | A UnifiedPush distributor is installed and the user picks it | Server POSTs to the device's endpoint (RFC 8030, VAPID). |
 | `polling` | Neither of the above, or the user prefers it | App syncs with WorkManager periodic work (15 min minimum on Android; user picks 15 min / 30 min / 1 h / 6 h / off). |
 
-`GET /.well-known/vigilum` advertises what the server supports, e.g.
-`"push": {"fcm": {"project_id": "…"}, "unifiedpush": true}`. The app compares
-the FCM project id with its own and falls back automatically. The de-Googled
-APK has no FCM and offers only `unifiedpush` and `polling`.
+`GET /.well-known/vigilum` advertises what the server supports:
+`"push": {"fcm": {"project_id": "…"}, "unifiedpush": {"vapid_public_key": "…"}, "polling": {"min_interval_seconds": 900}}`.
+The app compares the FCM project id with its own and falls back
+automatically. The de-Googled APK has no FCM and offers only `unifiedpush`
+and `polling`.
 
-Possible later: a small push relay on `vigilum.aguiarvieira.pt` that other
-servers can forward "sync" signals to, so the Play Store app gets FCM for any
-server. Because the payload carries no content, this leaks little; it is not
-planned yet.
+### Payload
+
+The app registers with `PUT /api/v1/push`: its FCM token or UnifiedPush
+endpoint, plus a P-256 public key and a 16-byte auth secret it generated.
+**Every payload is encrypted to those keys** (RFC 8291, aes128gcm), for FCM
+too, so Google and UnifiedPush distributors see only ciphertext. UnifiedPush
+gets the encrypted body as is; FCM gets a data message
+`{"v": "1", "p": "<base64url of the encrypted body>"}`.
+
+Decrypted, the payload is enough to show a notification without an API call
+(saves battery):
+
+```json
+{"type": "entries", "total": 5, "entries": [
+  {"id": 123, "feed_id": 4, "feed": "Ars Technica", "title": "…",
+   "url": "https://arstechnica.com/…", "image": "/img/<sig>/<url>?w=640",
+   "icon": "/img/<sig>/<url>?w=160", "published": 1798460000000}]}
+```
+
+- At most 3 entries (newest first), titles cut at 200 characters, total
+  under ~2.8 KB (FCM's limit is 4 KB); if needed URLs are dropped first,
+  then entries.
+- `image`/`icon` are **paths on the Vigilum server**, only set when the
+  thumbnail is already cached (it was downloaded when the article was
+  fetched), so the app downloads one small image from its own server. The
+  signature covers the image URL, not the width: the app may change `w`.
+- `url` is the article on its site; the app opens it only when the user taps
+  through. The app never contacts the sites otherwise.
+- Other types: `{"type": "sync"}` (sync when convenient), `{"type": "test"}`.
 
 ### Delivery
 
-- When the fetcher stores new items, it emits one event per subscriber with
-  `push_enabled`.
-- Events are **debounced per user** (e.g. 1 min) so one busy fetch cycle sends
-  one push.
-- Push payload is only a signal: `{"type":"sync"}`. The app then calls
-  `/api/v1/sync`. No item content goes through Google or a push distributor.
-- Invalid tokens/endpoints reported by FCM or the distributor are deleted.
-- Admin alerts by email: feeds failing repeatedly (summary), SMTP/FCM
-  configuration errors, new user registrations (optional).
+- New items found on a feed's later fetches (not the backlog of its first
+  fetch) are notified to subscribers with `push` on, for entries still
+  unread.
+- Events are batched per user for 1 min, so one fetch cycle sends one push.
+- Endpoints that FCM or the distributor report gone (404/410, `UNREGISTERED`)
+  are deleted, as are devices after 50 failures in a row. UnifiedPush
+  endpoints on private addresses are refused unless
+  `push.allow_private`.
+- FCM credentials rejected (401/403) and an unusable FCM service account at
+  start are emailed to the admin (at most once a day).
+
+### Admin alerts
+
+Sent to `admin.email` when SMTP is configured:
+
+- daily, if the set changed: subscribed feeds failing for over a day (3+
+  errors in a row), with their last error;
+- push credential and configuration errors (at most once a day each);
+- new registrations awaiting approval (milestone 2).
 
 ## 10. Matrix bot (milestone 5)
 
@@ -341,7 +407,7 @@ planned yet.
    Authentik.
 3. **Feeds** *(done)* — subscribe with discovery, fetcher, sanitizing, list and card
    views, read/unread/star, folders, OPML import/export.
-4. **API + push** — OAuth server for Android, `/api/v1`, OpenAPI spec, sync,
+4. **API + push** *(done)* — OAuth server for Android, `/api/v1`, OpenAPI spec, sync,
    FCM and UnifiedPush, admin alert emails.
 5. → `vigilum-android`.
 6. **Matrix bot.**

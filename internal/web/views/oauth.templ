@@ -1,0 +1,39 @@
+package views
+
+// ConsentData describes an app asking to sign in.
+type ConsentData struct {
+	AppName     string
+	DeviceName  string
+	Email       string
+	ClientID    string
+	RedirectURI string
+	State       string
+	Challenge   string
+}
+
+templ ConsentPage(s Shell, d ConsentData) {
+	@Page(s) {
+		@Card("Sign in to " + d.AppName + "?") {
+			<p>
+				<strong>{ d.AppName }</strong>
+				if d.DeviceName != "" {
+					on <strong>{ d.DeviceName }</strong>
+				}
+				wants to use your Vigilum account <strong>{ d.Email }</strong>.
+			</p>
+			<p class="hint">It will be able to read and manage your feeds and articles, and send you notifications. You can sign it out at any time from your account page.</p>
+			<form method="post" action="/oauth/authorize" class="row">
+				<input type="hidden" name="client_id" value={ d.ClientID }/>
+				<input type="hidden" name="redirect_uri" value={ d.RedirectURI }/>
+				<input type="hidden" name="state" value={ d.State }/>
+				<input type="hidden" name="code_challenge" value={ d.Challenge }/>
+				<input type="hidden" name="code_challenge_method" value="S256"/>
+				<input type="hidden" name="response_type" value="code"/>
+				<input type="hidden" name="device_name" value={ d.DeviceName }/>
+				<button type="submit" name="decision" value="allow" autofocus>Allow</button>
+				<button type="submit" name="decision" value="deny" class="text">Cancel</button>
+			</form>
+			<p class="hint">Not { d.Email }? <a href="/account">Switch account</a> by signing out first.</p>
+		}
+	}
+}

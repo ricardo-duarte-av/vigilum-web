@@ -21,6 +21,7 @@ import (
 	"github.com/ricardo-duarte-av/vigilum-web/internal/fetcher"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/imageproxy"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/mail"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/push"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/version"
@@ -112,8 +113,15 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 		return err
 	}
 	go accounts.RunCleanup(ctx)
+	alerts := service.NewAlerts(st, sender, cfg, log)
+	if cfg.Admin.Email == "" || !sender.Enabled() {
+		log.Info().Msg("Admin alert emails are off (they need SMTP and VIGILUM_ADMIN_EMAIL)")
+	}
+	go alerts.RunFeedReport(ctx)
+	apps := service.NewApps(st, log)
+	go apps.RunCleanup(ctx)
 
-	key, err := imageProxyKey(ctx, st)
+	key, err := storedKey(ctx, st, "image_proxy_key", func() ([]byte, error) { return randomBytes(32) })
 	if err != nil {
 		return err
 	}
@@ -124,16 +132,20 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 	}
 	go images.Run(ctx)
 
-	// Push notifications arrive in the next milestone; until then new
-	// entries are only shown in the reader.
-	fetch := fetcher.New(st, cfg, nil, log)
+	notifier, err := newNotifier(ctx, cfg, st, images, alerts, log)
+	if err != nil {
+		return err
+	}
+	go notifier.Run(ctx)
+
+	fetch := fetcher.New(st, cfg, notifier, log)
 	fetch.SetPrefetcher(images)
 	go fetch.Run(ctx)
 	feeds := service.NewFeeds(st, fetch, log)
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,
-		Handler:           web.New(cfg, st, accounts, feeds, images, log),
+		Handler:           web.New(cfg, web.Deps{DB: st, Accounts: accounts, Feeds: feeds, Apps: apps, Images: images, Push: notifier}, log),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
@@ -178,22 +190,61 @@ func newLogger(cfg config.LoggingConfig) (zerolog.Logger, error) {
 	return log.Level(level).With().Timestamp().Logger(), nil
 }
 
-// imageProxyKey returns the key that signs image proxy URLs, creating it on
-// first start. It lives in the database so URLs stay valid across restarts
-// and replicas.
-func imageProxyKey(ctx context.Context, st *store.Store) ([]byte, error) {
-	const name = "image_proxy_key"
+// storedKey returns a secret kept in the settings table, creating it on
+// first start, so it survives restarts and is shared by replicas.
+func storedKey(ctx context.Context, st *store.Store, name string, gen func() ([]byte, error)) ([]byte, error) {
 	if v, ok, err := st.GetSetting(ctx, name); err != nil {
 		return nil, err
 	} else if ok {
 		return hex.DecodeString(v)
 	}
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
+	key, err := gen()
+	if err != nil {
 		return nil, err
 	}
 	if err := st.SetSetting(ctx, name, hex.EncodeToString(key)); err != nil {
 		return nil, err
 	}
 	return key, nil
+}
+
+func randomBytes(n int) ([]byte, error) {
+	b := make([]byte, n)
+	_, err := rand.Read(b)
+	return b, err
+}
+
+// newNotifier sets up push delivery: UnifiedPush always (with a VAPID key
+// kept in the database), FCM when a service account is configured. An
+// unusable FCM configuration is logged and emailed to the admin, and the
+// server runs without FCM.
+func newNotifier(ctx context.Context, cfg config.Config, st *store.Store, images *imageproxy.Proxy, alerts *service.Alerts, log zerolog.Logger) (*push.Notifier, error) {
+	vapidKey, err := storedKey(ctx, st, "vapid_key", push.NewVAPIDKey)
+	if err != nil {
+		return nil, err
+	}
+	subject := cfg.Server.PublicURL
+	if !strings.HasPrefix(subject, "https://") && cfg.Admin.Email != "" {
+		subject = "mailto:" + cfg.Admin.Email
+	}
+	vapid, err := push.NewVAPID(vapidKey, subject)
+	if err != nil {
+		return nil, fmt.Errorf("loading VAPID key: %w", err)
+	}
+	up := push.NewUnifiedPush(vapid, cfg.Push.AllowPrivate, fetcher.UserAgent(cfg))
+
+	var fcm *push.FCM
+	if cfg.FCM.Enabled() {
+		sa, err := push.LoadServiceAccount(cfg.FCM.ServiceAccountFile)
+		if err != nil {
+			log.Error().Err(err).Msg("FCM is configured but unusable; continuing without FCM")
+			alerts.ConfigError("FCM", err)
+		} else {
+			fcm = push.NewFCM(sa)
+			log.Info().Str("project_id", sa.ProjectID).Msg("FCM push enabled")
+		}
+	}
+	n := push.NewNotifier(st, fcm, up, images, log)
+	n.OnConfigError = alerts.PushConfigError
+	return n, nil
 }

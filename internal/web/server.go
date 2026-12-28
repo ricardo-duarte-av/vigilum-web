@@ -3,6 +3,7 @@
 package web
 
 import (
+	"compress/gzip"
 	"context"
 	"embed"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,6 +38,8 @@ type Server struct {
 	db       Pinger
 	accounts *service.Accounts
 	feeds    *service.Feeds
+	apps     *service.Apps
+	push     Push
 	images   ImageProxy
 	oidc     *oidcClient
 	log      zerolog.Logger
@@ -46,7 +50,9 @@ type Server struct {
 	mailRequests *limiter // password-reset and similar email requests
 	// subscribeLimit caps subscribe attempts, which make the server fetch URLs.
 	subscribeLimit *limiter
-	links          *pendingLinks
+	// tokenFailures caps failed token-endpoint requests per IP.
+	tokenFailures *limiter
+	links         *pendingLinks
 }
 
 // ImageProxy serves third-party images (see package imageproxy).
@@ -55,13 +61,35 @@ type ImageProxy interface {
 	URL(raw string, width int) string
 }
 
-func New(cfg config.Config, db Pinger, accounts *service.Accounts, feeds *service.Feeds, images ImageProxy, log zerolog.Logger) *Server {
+// Push is the part of push.Notifier the web server uses.
+type Push interface {
+	FCMProjectID() string
+	UnifiedPushEnabled() bool
+	VAPIDPublicKey() string
+	SendTest(ctx context.Context, d *store.PushDevice) error
+}
+
+// Deps are the services the web server is built on. Images and Push may be
+// nil.
+type Deps struct {
+	DB       Pinger
+	Accounts *service.Accounts
+	Feeds    *service.Feeds
+	Apps     *service.Apps
+	Images   ImageProxy
+	Push     Push
+}
+
+func New(cfg config.Config, d Deps, log zerolog.Logger) *Server {
 	s := &Server{
-		images:         images,
+		images:         d.Images,
 		cfg:            cfg,
-		db:             db,
-		accounts:       accounts,
-		feeds:          feeds,
+		db:             d.DB,
+		accounts:       d.Accounts,
+		feeds:          d.Feeds,
+		apps:           d.Apps,
+		push:           d.Push,
+		tokenFailures:  newLimiter(30, 15*time.Minute),
 		subscribeLimit: newLimiter(30, 10*time.Minute),
 		log:            log.With().Str("component", "web").Logger(),
 		secure:         strings.HasPrefix(cfg.Server.PublicURL, "https://"),
@@ -115,6 +143,10 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/oidc/confirm-link", s.handleConfirmLinkForm)
 	mux.HandleFunc("POST /auth/oidc/confirm-link", s.handleConfirmLink)
 
+	if s.apps != nil {
+		s.apiRoutes(mux)
+	}
+
 	mux.HandleFunc("GET /{$}", s.requireUser(s.handleReader))
 	mux.HandleFunc("GET /items/{id}", s.requireUser(s.handleItem))
 	mux.HandleFunc("POST /items/{id}/{action}", s.requireUser(s.handleItemToggle))
@@ -135,6 +167,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /account/password", s.requireUser(s.handlePassword))
 	mux.HandleFunc("POST /account/sessions/end", s.requireUser(s.handleEndSessions))
 	mux.HandleFunc("POST /account/sso/unlink", s.requireUser(s.handleUnlinkSSO))
+	mux.HandleFunc("POST /account/apps/{id}/signout", s.requireUser(s.handleAppSignOut))
 
 	mux.HandleFunc("GET /admin", s.requireAdmin(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/users", http.StatusSeeOther)
@@ -145,6 +178,39 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/settings/registration", s.requireAdmin(s.handleRegistrationMode))
 	mux.HandleFunc("POST /admin/invites", s.requireAdmin(s.handleCreateInvite))
 	mux.HandleFunc("POST /admin/invites/{id}/revoke", s.requireAdmin(s.handleRevokeInvite))
+}
+
+func (s *Server) apiRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /oauth/authorize", s.requireUser(s.handleAuthorize))
+	mux.HandleFunc("POST /oauth/authorize", s.requireUser(s.handleAuthorizeDecision))
+	mux.HandleFunc("POST /oauth/token", s.handleToken)
+	mux.HandleFunc("POST /oauth/revoke", s.handleRevoke)
+
+	mux.HandleFunc("GET /api/v1/openapi.yaml", s.handleOpenAPI)
+	mux.HandleFunc("GET /api/v1/me", s.api(s.apiMe))
+	mux.HandleFunc("GET /api/v1/counts", s.api(s.apiCounts))
+	mux.HandleFunc("GET /api/v1/folders", s.api(s.apiFolders))
+	mux.HandleFunc("POST /api/v1/folders", s.api(s.apiCreateFolder))
+	mux.HandleFunc("PATCH /api/v1/folders/{id}", s.api(s.apiUpdateFolder))
+	mux.HandleFunc("DELETE /api/v1/folders/{id}", s.api(s.apiDeleteFolder))
+	mux.HandleFunc("GET /api/v1/subscriptions", s.api(s.apiSubscriptions))
+	mux.HandleFunc("POST /api/v1/subscriptions", s.api(s.apiSubscribe))
+	mux.HandleFunc("PATCH /api/v1/subscriptions/{id}", s.api(s.apiUpdateSubscription))
+	mux.HandleFunc("DELETE /api/v1/subscriptions/{id}", s.api(s.apiDeleteSubscription))
+	mux.HandleFunc("POST /api/v1/subscriptions/{id}/refresh", s.api(s.apiRefreshSubscription))
+	mux.HandleFunc("GET /api/v1/entries", s.api(s.apiEntries))
+	mux.HandleFunc("PATCH /api/v1/entries", s.api(s.apiUpdateEntries))
+	mux.HandleFunc("GET /api/v1/entries/{id}", s.api(s.apiEntry))
+	mux.HandleFunc("POST /api/v1/entries/mark-all-read", s.api(s.apiMarkAllRead))
+	mux.HandleFunc("GET /api/v1/sync", s.api(s.apiSync))
+	mux.HandleFunc("GET /api/v1/opml", s.api(s.apiExportOPML))
+	mux.HandleFunc("POST /api/v1/opml", s.api(s.apiImportOPML))
+	mux.HandleFunc("PUT /api/v1/push", s.api(s.apiSetPush))
+	mux.HandleFunc("DELETE /api/v1/push", s.api(s.apiDeletePush))
+	mux.HandleFunc("POST /api/v1/push/test", s.api(s.apiTestPush))
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		apiError(w, http.StatusNotFound, "not_found", "no such API endpoint")
+	})
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
@@ -168,27 +234,55 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 
 // WellKnown is the server discovery document read by clients.
 type WellKnown struct {
-	Server       string        `json:"server"`
-	Version      string        `json:"version"`
-	PublicURL    string        `json:"public_url"`
-	Registration string        `json:"registration"`
-	SSO          *WellKnownSSO `json:"sso,omitempty"`
-	Push         WellKnownPush `json:"push"`
+	Server       string          `json:"server"`
+	Version      string          `json:"version"`
+	PublicURL    string          `json:"public_url"`
+	Registration string          `json:"registration"`
+	SSO          *WellKnownSSO   `json:"sso,omitempty"`
+	OAuth        *WellKnownOAuth `json:"oauth,omitempty"`
+	API          *WellKnownAPI   `json:"api,omitempty"`
+	Push         WellKnownPush   `json:"push"`
+}
+
+type WellKnownOAuth struct {
+	AuthorizationEndpoint string   `json:"authorization_endpoint"`
+	TokenEndpoint         string   `json:"token_endpoint"`
+	RevocationEndpoint    string   `json:"revocation_endpoint"`
+	ClientIDs             []string `json:"client_ids"`
+}
+
+type WellKnownAPI struct {
+	Base    string `json:"base"`
+	OpenAPI string `json:"openapi"`
 }
 
 type WellKnownSSO struct {
 	Label string `json:"label"`
 }
 
+// WellKnownPush lists how the server can reach apps. Payloads are always
+// Web Push encrypted (RFC 8291) with the keys the app registers.
 type WellKnownPush struct {
 	// FCM is set when the server can send FCM messages. Clients compare
 	// ProjectID with their own Firebase project and fall back otherwise.
-	FCM         *WellKnownFCM `json:"fcm,omitempty"`
-	UnifiedPush bool          `json:"unifiedpush"`
+	FCM         *WellKnownFCM         `json:"fcm,omitempty"`
+	UnifiedPush *WellKnownUnifiedPush `json:"unifiedpush,omitempty"`
+	// Polling is always possible.
+	Polling WellKnownPolling `json:"polling"`
 }
 
 type WellKnownFCM struct {
 	ProjectID string `json:"project_id"`
+}
+
+type WellKnownUnifiedPush struct {
+	// VAPIDPublicKey (base64url) is passed to the distributor when
+	// registering, so only this server can push to the endpoint.
+	VAPIDPublicKey string `json:"vapid_public_key,omitempty"`
+}
+
+type WellKnownPolling struct {
+	MinIntervalSeconds int `json:"min_interval_seconds"`
 }
 
 func (s *Server) handleWellKnown(w http.ResponseWriter, r *http.Request) {
@@ -202,7 +296,28 @@ func (s *Server) handleWellKnown(w http.ResponseWriter, r *http.Request) {
 		Version:      version.Version,
 		PublicURL:    s.cfg.Server.PublicURL,
 		Registration: string(mode),
-		// FCM and UnifiedPush are advertised once the push milestone lands.
+		Push:         WellKnownPush{Polling: WellKnownPolling{MinIntervalSeconds: 900}},
+	}
+	base := strings.TrimRight(s.cfg.Server.PublicURL, "/")
+	if s.apps != nil {
+		var ids []string
+		for id := range service.Clients {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		doc.OAuth = &WellKnownOAuth{
+			AuthorizationEndpoint: base + "/oauth/authorize", TokenEndpoint: base + "/oauth/token",
+			RevocationEndpoint: base + "/oauth/revoke", ClientIDs: ids,
+		}
+		doc.API = &WellKnownAPI{Base: base + "/api/v1", OpenAPI: base + "/api/v1/openapi.yaml"}
+	}
+	if s.push != nil {
+		if id := s.push.FCMProjectID(); id != "" {
+			doc.Push.FCM = &WellKnownFCM{ProjectID: id}
+		}
+		if s.push.UnifiedPushEnabled() {
+			doc.Push.UnifiedPush = &WellKnownUnifiedPush{VAPIDPublicKey: s.push.VAPIDPublicKey()}
+		}
 	}
 	if s.cfg.OIDC.Enabled() {
 		doc.SSO = &WellKnownSSO{Label: s.cfg.OIDC.ButtonLabel}
@@ -275,4 +390,30 @@ func cacheFor(d time.Duration, h http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "public, max-age="+itoa(int(d.Seconds())))
 		h.ServeHTTP(w, r)
 	})
+}
+
+// writeLargeJSON writes JSON gzip-compressed when the client accepts it:
+// entry lists and syncs carry article HTML, which compresses about 5:1.
+func writeLargeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
+	w.Header().Add("Vary", "Accept-Encoding")
+	if !acceptsGzip(r) {
+		writeJSON(w, status, v)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Encoding", "gzip")
+	w.WriteHeader(status)
+	gz, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	_ = json.NewEncoder(gz).Encode(v)
+	_ = gz.Close()
+}
+
+func acceptsGzip(r *http.Request) bool {
+	for part := range strings.SplitSeq(r.Header.Get("Accept-Encoding"), ",") {
+		enc, q, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if strings.EqualFold(strings.TrimSpace(enc), "gzip") && strings.ReplaceAll(strings.TrimSpace(q), " ", "") != "q=0" {
+			return true
+		}
+	}
+	return false
 }

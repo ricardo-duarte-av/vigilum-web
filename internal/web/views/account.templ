@@ -1,6 +1,7 @@
 package views
 
 import (
+	"strconv"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
 )
@@ -11,6 +12,8 @@ type AccountData struct {
 	SSOLabel    string
 	ProfileErr  string
 	PasswordErr string
+	Apps        []*store.Grant
+	Now         int64
 }
 
 templ AccountPage(s Shell, d AccountData) {
@@ -70,10 +73,38 @@ templ AccountPage(s Shell, d AccountData) {
 				}
 			</section>
 		}
+		<section class="card" id="apps">
+			<h2>Connected apps</h2>
+			if len(d.Apps) == 0 {
+				<p class="hint">No apps are signed in. Sign in from the Vigilum app with this server's address.</p>
+			} else {
+				<ul class="subs">
+					for _, g := range d.Apps {
+						<li class="sub">
+							<div class="sub-head">
+								<div>
+									<strong>{ service.ClientName(g.ClientID) }</strong>
+									if g.DeviceName != "" {
+										on { g.DeviceName }
+									}
+									<br/>
+									<span class="hint">Signed in { longTime(g.CreatedAt) } · last used <time datetime={ isoTime(g.LastUsedAt) }>{ relTime(g.LastUsedAt, d.Now) }</time></span>
+								</div>
+								<span class="chip">{ pushLabel(g.Push) }</span>
+							</div>
+							<form method="post" action={ templ.SafeURL("/account/apps/" + strconv.FormatInt(g.ID, 10) + "/signout") }>
+								<button type="submit" class="text danger">Sign out</button>
+							</form>
+						</li>
+					}
+				</ul>
+			}
+		</section>
 		<section class="card">
 			<h2>Sessions</h2>
+			<p class="hint">Signs out other browsers. Apps are listed above and signed out separately.</p>
 			<form method="post" action="/account/sessions/end">
-				<button type="submit" class="tonal">Sign out all other devices</button>
+				<button type="submit" class="tonal">Sign out all other browsers</button>
 			</form>
 		</section>
 	}

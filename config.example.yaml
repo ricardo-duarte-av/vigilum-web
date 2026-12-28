@@ -49,7 +49,10 @@ admin:
   email: ""           # receives admin alerts
 
 fcm:
-  service_account_file: ""
+  service_account_file: ""   # Firebase service account JSON (same project as the app)
+
+push:
+  allow_private: false       # allow UnifiedPush endpoints on private addresses
 
 fetcher:
   interval: 30m

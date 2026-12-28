@@ -119,7 +119,9 @@ func (s *Store) RecordFetch(ctx context.Context, r FetchResult) error {
 			etag=$2, last_modified=$3, next_fetch_at=$4, last_fetched_at=$5, last_success_at=$5, error_count=0, last_error='',
 			title=CASE WHEN $6<>'' THEN $6 ELSE title END,
 			site_url=CASE WHEN $7<>'' THEN $7 ELSE site_url END,
-			description=CASE WHEN $8<>'' THEN $8 ELSE description END
+			description=CASE WHEN $8<>'' THEN $8 ELSE description END,
+			meta_updated_at=CASE WHEN ($6<>'' AND $6<>title) OR ($7<>'' AND $7<>site_url) OR ($8<>'' AND $8<>description)
+				THEN $5 ELSE meta_updated_at END
 			WHERE id=$1`,
 			r.FeedID, r.ETag, r.LastModified, r.NextFetchAt.UnixMilli(), r.FetchedAt.UnixMilli(),
 			r.Title, r.SiteURL, r.Description)
@@ -133,7 +135,8 @@ func (s *Store) RecordFetch(ctx context.Context, r FetchResult) error {
 // SetFeedIcon stores the feed's icon (empty: none found) and when it was
 // looked up.
 func (s *Store) SetFeedIcon(ctx context.Context, feedID int64, iconURL string, checkedAt time.Time) error {
-	_, err := s.DB.Exec(ctx, "UPDATE feeds SET icon_url=$2, icon_checked_at=$3 WHERE id=$1", feedID, iconURL, checkedAt.UnixMilli())
+	_, err := s.DB.Exec(ctx, `UPDATE feeds SET icon_url=$2, icon_checked_at=$3,
+		meta_updated_at=CASE WHEN icon_url<>$2 THEN $3 ELSE meta_updated_at END WHERE id=$1`, feedID, iconURL, checkedAt.UnixMilli())
 	return err
 }
 
@@ -171,9 +174,9 @@ type Item struct {
 
 // StoreItems inserts new items and updates changed ones, marking them
 // Changed. New items get an unread entry for every subscriber. It returns
-// how many new items each subscriber got.
-func (s *Store) StoreItems(ctx context.Context, feedID int64, items []*Item) (map[int64]int, error) {
-	newPerUser := map[int64]int{}
+// the new item IDs of each subscriber.
+func (s *Store) StoreItems(ctx context.Context, feedID int64, items []*Item) (map[int64][]int64, error) {
+	newPerUser := map[int64][]int64{}
 	err := s.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
 		subscribers, err := s.feedSubscribers(ctx, feedID)
 		if err != nil {
@@ -195,10 +198,11 @@ func (s *Store) StoreItems(ctx context.Context, feedID int64, items []*Item) (ma
 				}
 				it.Changed = true
 				for _, uid := range subscribers {
-					if _, err := s.DB.Exec(ctx, "INSERT INTO entries (user_id, item_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", uid, it.ID); err != nil {
+					if _, err := s.DB.Exec(ctx, "INSERT INTO entries (user_id, item_id, updated_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+						uid, it.ID, time.Now().UnixMilli()); err != nil {
 						return err
 					}
-					newPerUser[uid]++
+					newPerUser[uid] = append(newPerUser[uid], it.ID)
 				}
 			case err != nil:
 				return err
@@ -209,6 +213,10 @@ func (s *Store) StoreItems(ctx context.Context, feedID int64, items []*Item) (ma
 					id, it.URL, it.Title, it.Author, it.Content, it.Summary, it.ImageURL, it.Enclosures, it.ContentHash)
 				if err != nil {
 					return fmt.Errorf("updating item: %w", err)
+				}
+				// Clients that cached the item fetch it again on sync.
+				if _, err := s.DB.Exec(ctx, "UPDATE entries SET updated_at=$2 WHERE item_id=$1", id, time.Now().UnixMilli()); err != nil {
+					return err
 				}
 				it.Changed = true
 			default:
@@ -245,14 +253,15 @@ type Folder struct {
 	Name      string
 	Position  int
 	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 var ErrFolderExists = errors.New("a folder with this name already exists")
 
 func (s *Store) CreateFolder(ctx context.Context, userID int64, name string) (*Folder, error) {
 	f := &Folder{UserID: userID, Name: name, CreatedAt: time.Now()}
-	err := s.DB.QueryRow(ctx, `INSERT INTO folders (user_id, name, position, created_at)
-		VALUES ($1, $2, (SELECT COALESCE(MAX(position), 0) + 1 FROM folders WHERE user_id=$1), $3) RETURNING id, position`,
+	err := s.DB.QueryRow(ctx, `INSERT INTO folders (user_id, name, position, created_at, updated_at)
+		VALUES ($1, $2, (SELECT COALESCE(MAX(position), 0) + 1 FROM folders WHERE user_id=$1), $3, $3) RETURNING id, position`,
 		userID, name, f.CreatedAt.UnixMilli()).Scan(&f.ID, &f.Position)
 	if isUniqueViolation(err) {
 		return nil, ErrFolderExists
@@ -273,7 +282,7 @@ func (s *Store) GetFolderByName(ctx context.Context, userID int64, name string) 
 }
 
 func (s *Store) ListFolders(ctx context.Context, userID int64) ([]*Folder, error) {
-	rows, err := s.DB.Query(ctx, "SELECT id, user_id, name, position, created_at FROM folders WHERE user_id=$1 ORDER BY position, name", userID)
+	rows, err := s.DB.Query(ctx, "SELECT id, user_id, name, position, created_at, updated_at FROM folders WHERE user_id=$1 ORDER BY position, name", userID)
 	if err != nil {
 		return nil, err
 	}
@@ -281,18 +290,18 @@ func (s *Store) ListFolders(ctx context.Context, userID int64) ([]*Folder, error
 	var out []*Folder
 	for rows.Next() {
 		var f Folder
-		var created int64
-		if err := rows.Scan(&f.ID, &f.UserID, &f.Name, &f.Position, &created); err != nil {
+		var created, updated int64
+		if err := rows.Scan(&f.ID, &f.UserID, &f.Name, &f.Position, &created, &updated); err != nil {
 			return nil, err
 		}
-		f.CreatedAt = msTime(created)
+		f.CreatedAt, f.UpdatedAt = msTime(created), msTime(updated)
 		out = append(out, &f)
 	}
 	return out, rows.Err()
 }
 
 func (s *Store) RenameFolder(ctx context.Context, userID, folderID int64, name string) error {
-	err := s.exec1(ctx, "UPDATE folders SET name=$3 WHERE id=$1 AND user_id=$2", folderID, userID, name)
+	err := s.exec1(ctx, "UPDATE folders SET name=$3, updated_at=$4 WHERE id=$1 AND user_id=$2", folderID, userID, name, time.Now().UnixMilli())
 	if isUniqueViolation(err) {
 		return ErrFolderExists
 	}
@@ -301,7 +310,17 @@ func (s *Store) RenameFolder(ctx context.Context, userID, folderID int64, name s
 
 // DeleteFolder removes a folder; its subscriptions move to no folder.
 func (s *Store) DeleteFolder(ctx context.Context, userID, folderID int64) error {
-	return s.exec1(ctx, "DELETE FROM folders WHERE id=$1 AND user_id=$2", folderID, userID)
+	return s.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
+		now := time.Now().UnixMilli()
+		if _, err := s.DB.Exec(ctx, "UPDATE subscriptions SET folder_id=NULL, updated_at=$3 WHERE folder_id=$1 AND user_id=$2",
+			folderID, userID, now); err != nil {
+			return err
+		}
+		if err := s.exec1(ctx, "DELETE FROM folders WHERE id=$1 AND user_id=$2", folderID, userID); err != nil {
+			return err
+		}
+		return s.recordDeletion(ctx, userID, DeletedFolder, folderID, now)
+	})
 }
 
 // --- Subscriptions ---
@@ -314,8 +333,10 @@ type Subscription struct {
 	Title       string
 	PushEnabled bool
 	CreatedAt   time.Time
-	Feed        *Feed
-	Unread      int
+	// UpdatedAt is when the subscription or its feed's metadata last changed.
+	UpdatedAt time.Time
+	Feed      *Feed
+	Unread    int
 }
 
 // DisplayTitle is the user's title, else the feed's, else its URL.
@@ -340,17 +361,17 @@ const backfillItems = 50
 func (s *Store) Subscribe(ctx context.Context, sub *Subscription) error {
 	sub.CreatedAt = time.Now()
 	return s.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
-		err := s.DB.QueryRow(ctx, `INSERT INTO subscriptions (user_id, feed_id, folder_id, title, push_enabled, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+		err := s.DB.QueryRow(ctx, `INSERT INTO subscriptions (user_id, feed_id, folder_id, title, push_enabled, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING id`,
 			sub.UserID, sub.FeedID, nullInt(sub.FolderID), sub.Title, sub.PushEnabled, sub.CreatedAt.UnixMilli()).Scan(&sub.ID)
 		if isUniqueViolation(err) {
 			return ErrAlreadySubscribed
 		} else if err != nil {
 			return err
 		}
-		_, err = s.DB.Exec(ctx, `INSERT INTO entries (user_id, item_id)
-			SELECT $1, id FROM items WHERE feed_id=$2 ORDER BY published_at DESC LIMIT $3
-			ON CONFLICT DO NOTHING`, sub.UserID, sub.FeedID, backfillItems)
+		_, err = s.DB.Exec(ctx, `INSERT INTO entries (user_id, item_id, updated_at)
+			SELECT $1, id, $4 FROM items WHERE feed_id=$2 ORDER BY published_at DESC LIMIT $3
+			ON CONFLICT DO NOTHING`, sub.UserID, sub.FeedID, backfillItems, sub.CreatedAt.UnixMilli())
 		return err
 	})
 }
@@ -368,19 +389,24 @@ func (s *Store) Unsubscribe(ctx context.Context, userID, subID int64) error {
 		}
 		_, err = s.DB.Exec(ctx, `DELETE FROM entries WHERE user_id=$1 AND starred_at IS NULL
 			AND item_id IN (SELECT id FROM items WHERE feed_id=$2)`, userID, feedID)
-		return err
+		if err != nil {
+			return err
+		}
+		// Clients drop the subscription and its entries that are not starred.
+		return s.recordDeletion(ctx, userID, DeletedSubscription, subID, time.Now().UnixMilli())
 	})
 }
 
 func (s *Store) UpdateSubscription(ctx context.Context, sub *Subscription) error {
-	return s.exec1(ctx, "UPDATE subscriptions SET folder_id=$3, title=$4, push_enabled=$5 WHERE id=$1 AND user_id=$2",
-		sub.ID, sub.UserID, nullInt(sub.FolderID), sub.Title, sub.PushEnabled)
+	return s.exec1(ctx, "UPDATE subscriptions SET folder_id=$3, title=$4, push_enabled=$5, updated_at=$6 WHERE id=$1 AND user_id=$2",
+		sub.ID, sub.UserID, nullInt(sub.FolderID), sub.Title, sub.PushEnabled, time.Now().UnixMilli())
 }
 
 // ListSubscriptions returns the user's subscriptions with feed details and
 // unread counts.
 func (s *Store) ListSubscriptions(ctx context.Context, userID int64) ([]*Subscription, error) {
 	rows, err := s.DB.Query(ctx, `SELECT s.id, s.user_id, s.feed_id, s.folder_id, s.title, s.push_enabled, s.created_at,
+		CASE WHEN s.updated_at > f.meta_updated_at THEN s.updated_at ELSE f.meta_updated_at END,
 		(SELECT COUNT(*) FROM entries e JOIN items i ON i.id=e.item_id WHERE e.user_id=s.user_id AND i.feed_id=s.feed_id AND e.read_at IS NULL),
 		`+prefixed("f", feedColumns)+`
 		FROM subscriptions s JOIN feeds f ON f.id=s.feed_id WHERE s.user_id=$1`, userID)
@@ -392,17 +418,17 @@ func (s *Store) ListSubscriptions(ctx context.Context, userID int64) ([]*Subscri
 	for rows.Next() {
 		var sub Subscription
 		var folder sql.NullInt64
-		var created int64
+		var created, updated int64
 		var f Feed
 		var next, fetched, success, fcreated, iconChecked int64
-		if err := rows.Scan(&sub.ID, &sub.UserID, &sub.FeedID, &folder, &sub.Title, &sub.PushEnabled, &created, &sub.Unread,
+		if err := rows.Scan(&sub.ID, &sub.UserID, &sub.FeedID, &folder, &sub.Title, &sub.PushEnabled, &created, &updated, &sub.Unread,
 			&f.ID, &f.URL, &f.SiteURL, &f.Title, &f.Description, &f.IconURL, &f.ETag, &f.LastModified,
 			&next, &fetched, &success, &f.ErrorCount, &f.LastError, &fcreated, &iconChecked); err != nil {
 			return nil, err
 		}
 		f.NextFetchAt, f.LastFetchedAt, f.LastSuccessAt, f.CreatedAt = msTime(next), msTime(fetched), msTime(success), msTime(fcreated)
 		f.IconCheckedAt = msTime(iconChecked)
-		sub.FolderID, sub.CreatedAt, sub.Feed = folder.Int64, msTime(created), &f
+		sub.FolderID, sub.CreatedAt, sub.UpdatedAt, sub.Feed = folder.Int64, msTime(created), msTime(updated), &f
 		out = append(out, &sub)
 	}
 	return out, rows.Err()
@@ -420,6 +446,8 @@ type Entry struct {
 	IconURL   string
 	ReadAt    time.Time
 	StarredAt time.Time
+	// UpdatedAt is when the entry's state or its item's content last changed.
+	UpdatedAt time.Time
 }
 
 func (e *Entry) Read() bool    { return !e.ReadAt.IsZero() }
@@ -472,22 +500,23 @@ func (f EntryFilter) where(userID int64) (string, []any) {
 }
 
 const entrySelect = `SELECT i.id, i.feed_id, i.guid, i.url, i.title, i.author, %s, i.summary, i.image_url, i.enclosures,
-	i.published_at, i.fetched_at, CASE WHEN s.title<>'' THEN s.title ELSE f.title END, f.site_url, f.icon_url, e.read_at, e.starred_at
+	i.published_at, i.fetched_at, CASE WHEN s.title<>'' THEN s.title ELSE f.title END, f.site_url, f.icon_url, e.read_at, e.starred_at,
+	e.updated_at
 	FROM entries e JOIN items i ON i.id=e.item_id JOIN feeds f ON f.id=i.feed_id
 	LEFT JOIN subscriptions s ON s.user_id=e.user_id AND s.feed_id=i.feed_id`
 
 func scanEntry(row dbutil.Scannable) (*Entry, error) {
 	var e Entry
-	var published, fetched int64
+	var published, fetched, updated int64
 	var readAt, starredAt sql.NullInt64
 	err := row.Scan(&e.ID, &e.FeedID, &e.GUID, &e.URL, &e.Title, &e.Author, &e.Content, &e.Summary, &e.ImageURL, &e.Enclosures,
-		&published, &fetched, &e.FeedTitle, &e.SiteURL, &e.IconURL, &readAt, &starredAt)
+		&published, &fetched, &e.FeedTitle, &e.SiteURL, &e.IconURL, &readAt, &starredAt, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, err
 	}
-	e.PublishedAt, e.FetchedAt = msTime(published), msTime(fetched)
+	e.PublishedAt, e.FetchedAt, e.UpdatedAt = msTime(published), msTime(fetched), msTime(updated)
 	if readAt.Valid {
 		e.ReadAt = msTime(readAt.Int64)
 	}
@@ -527,11 +556,10 @@ func (s *Store) GetEntry(ctx context.Context, userID, itemID int64) (*Entry, err
 }
 
 func (s *Store) SetRead(ctx context.Context, userID int64, itemIDs []int64, read bool) error {
-	q := "UPDATE entries SET read_at=NULL WHERE user_id=$1 AND item_id=$2"
-	args := []any{userID, int64(0)}
+	q := "UPDATE entries SET read_at=NULL, updated_at=$3 WHERE user_id=$1 AND item_id=$2 AND read_at IS NOT NULL"
+	args := []any{userID, int64(0), time.Now().UnixMilli()}
 	if read {
-		q = "UPDATE entries SET read_at=$3 WHERE user_id=$1 AND item_id=$2 AND read_at IS NULL"
-		args = append(args, time.Now().UnixMilli())
+		q = "UPDATE entries SET read_at=$3, updated_at=$3 WHERE user_id=$1 AND item_id=$2 AND read_at IS NULL"
 	}
 	for _, id := range itemIDs {
 		args[1] = id
@@ -547,7 +575,7 @@ func (s *Store) SetStarred(ctx context.Context, userID, itemID int64, starred bo
 	if starred {
 		v = sql.NullInt64{Int64: time.Now().UnixMilli(), Valid: true}
 	}
-	return s.exec1(ctx, "UPDATE entries SET starred_at=$3 WHERE user_id=$1 AND item_id=$2", userID, itemID, v)
+	return s.exec1(ctx, "UPDATE entries SET starred_at=$3, updated_at=$4 WHERE user_id=$1 AND item_id=$2", userID, itemID, v, time.Now().UnixMilli())
 }
 
 // MarkAllRead marks every unread entry matching f as read.
@@ -555,8 +583,8 @@ func (s *Store) MarkAllRead(ctx context.Context, userID int64, f EntryFilter) (i
 	f.UnreadOnly = true
 	where, args := f.where(userID)
 	args = append(args, time.Now().UnixMilli())
-	res, err := s.DB.Exec(ctx, fmt.Sprintf(`UPDATE entries SET read_at=$%d WHERE user_id=$1 AND item_id IN (
-		SELECT e.item_id FROM entries e JOIN items i ON i.id=e.item_id WHERE %s)`, len(args), where), args...)
+	res, err := s.DB.Exec(ctx, fmt.Sprintf(`UPDATE entries SET read_at=$%[1]d, updated_at=$%[1]d WHERE user_id=$1 AND item_id IN (
+		SELECT e.item_id FROM entries e JOIN items i ON i.id=e.item_id WHERE %[2]s)`, len(args), where), args...)
 	if err != nil {
 		return 0, err
 	}
@@ -577,3 +605,41 @@ func (s *Store) EntryCounts(ctx context.Context, userID int64) (Counts, error) {
 		FROM entries WHERE user_id=$1`, userID).Scan(&c.Unread, &c.Starred)
 	return c, err
 }
+
+// FailingFeed is a subscribed feed that has not been fetched successfully
+// for a while.
+type FailingFeed struct {
+	Feed
+	Subscribers int
+}
+
+// FailingFeeds lists subscribed feeds with at least minErrors consecutive
+// errors and no success since before cutoff.
+func (s *Store) FailingFeeds(ctx context.Context, cutoff time.Time, minErrors int) ([]*FailingFeed, error) {
+	rows, err := s.DB.Query(ctx, "SELECT "+prefixed("f", feedColumns)+`, (SELECT COUNT(*) FROM subscriptions s WHERE s.feed_id=f.id)
+		FROM feeds f WHERE f.error_count>=$1 AND f.last_success_at<$2
+		AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id=f.id) ORDER BY f.id`, minErrors, cutoff.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows)
+	var out []*FailingFeed
+	for rows.Next() {
+		var ff FailingFeed
+		f, err := scanFeed(scanWithExtra{rows, []any{&ff.Subscribers}})
+		if err != nil {
+			return nil, err
+		}
+		ff.Feed = *f
+		out = append(out, &ff)
+	}
+	return out, rows.Err()
+}
+
+// scanWithExtra appends destinations for columns after a known set.
+type scanWithExtra struct {
+	row   dbutil.Scannable
+	extra []any
+}
+
+func (s scanWithExtra) Scan(dest ...any) error { return s.row.Scan(append(dest, s.extra...)...) }

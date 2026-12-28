@@ -38,9 +38,9 @@ const (
 		"application/xml;q=0.9, text/xml;q=0.8, text/html;q=0.5, */*;q=0.3"
 )
 
-// Notifier is told how many new entries each user got from a fetch.
+// Notifier is told which new entries (item IDs) each user got from a fetch.
 type Notifier interface {
-	NewEntries(ctx context.Context, perUser map[int64]int)
+	NewEntries(ctx context.Context, perUser map[int64][]int64)
 }
 
 type Fetcher struct {
@@ -245,7 +245,9 @@ func (f *Fetcher) fetch(ctx context.Context, feed *store.Feed) error {
 		return err
 	}
 	f.updateIcon(ctx, feed, res.SiteURL, feedImage)
-	if len(perUser) > 0 && f.notifier != nil {
+	// A feed's first fetch brings in its backlog, not news: notify only
+	// about entries found on later fetches.
+	if len(perUser) > 0 && f.notifier != nil && !feed.LastSuccessAt.IsZero() {
 		f.notifier.NewEntries(ctx, perUser)
 	}
 	log.Debug().Int("items", len(items)).Int("users_notified", len(perUser)).Msg("Feed fetched")

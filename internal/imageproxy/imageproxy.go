@@ -492,6 +492,36 @@ func (p *Proxy) sweep(cutoff time.Time) {
 	}
 }
 
+// CachedURL returns the proxied URL of an image at width if that size is
+// already cached in a format apps can draw without help (JPEG, PNG, GIF,
+// WebP). ICO files, which are not resized, qualify at their original size.
+// Push notifications only reference such images.
+func (p *Proxy) CachedURL(raw string, width int) (string, bool) {
+	if p.URL(raw, width) == "" {
+		return "", false
+	}
+	cached := func(w int) string {
+		path := p.path(raw, w)
+		if _, err := os.Stat(path); err != nil {
+			return ""
+		}
+		ct, err := os.ReadFile(path + ".type")
+		if err != nil {
+			return ""
+		}
+		return string(ct)
+	}
+	switch cached(snapWidth(width)) {
+	case "image/jpeg", "image/png", "image/gif", "image/webp":
+		return p.URL(raw, width), true
+	}
+	switch cached(0) {
+	case "image/x-icon", "image/vnd.microsoft.icon":
+		return p.URL(raw, 0), true
+	}
+	return "", false
+}
+
 // IsProxied reports whether a URL already points at the proxy.
 func IsProxied(u string) bool { return strings.HasPrefix(u, PathPrefix) }
 

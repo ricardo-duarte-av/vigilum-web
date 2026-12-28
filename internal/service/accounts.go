@@ -407,7 +407,7 @@ func (a *Accounts) ResetPassword(ctx context.Context, token, password string) er
 		if err := a.store.SetEmailVerified(ctx, id); err != nil {
 			return err
 		}
-		return a.store.DeleteUserSessions(ctx, id, nil)
+		return a.store.SignOutEverywhere(ctx, id)
 	})
 }
 
@@ -532,7 +532,7 @@ func (a *Accounts) SetDisabled(ctx context.Context, actor *store.User, targetID 
 			return err
 		}
 		if disabled {
-			return a.store.DeleteUserSessions(ctx, t.ID, nil)
+			return a.store.SignOutEverywhere(ctx, t.ID)
 		}
 		return nil
 	})
@@ -565,7 +565,7 @@ func (a *Accounts) AdminResetPassword(ctx context.Context, actor *store.User, ta
 		if err := a.store.SetUserPassword(ctx, t.ID, hash); err != nil {
 			return err
 		}
-		return a.store.DeleteUserSessions(ctx, t.ID, nil)
+		return a.store.SignOutEverywhere(ctx, t.ID)
 	})
 	return pw, err
 }

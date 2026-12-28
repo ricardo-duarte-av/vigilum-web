@@ -49,11 +49,11 @@ type recorder struct {
 	got map[int64]int
 }
 
-func (r *recorder) NewEntries(_ context.Context, perUser map[int64]int) {
+func (r *recorder) NewEntries(_ context.Context, perUser map[int64][]int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for k, v := range perUser {
-		r.got[k] += v
+		r.got[k] += len(v)
 	}
 }
 
@@ -127,6 +127,12 @@ func TestFetchStoresItemsAndIsPolite(t *testing.T) {
 	if err := st.Subscribe(ctx, &store.Subscription{UserID: u.ID, FeedID: feed.ID, PushEnabled: true}); err != nil {
 		t.Fatal(err)
 	}
+	// A feed fetched before (its first fetch's backlog is not notified;
+	// see TestFirstFetchDoesNotNotify).
+	if err := st.RecordFetch(ctx, store.FetchResult{FeedID: feed.ID, Success: true, FetchedAt: time.Now().Add(-time.Hour), NextFetchAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	feed, _ = st.GetFeed(ctx, feed.ID)
 	rec := &recorder{got: map[int64]int{}}
 	f := newTestFetcher(st, true, rec)
 	pre := &prefetchRecorder{}
@@ -245,3 +251,34 @@ func TestDiscoverFromHTML(t *testing.T) {
 type prefetchRecorder struct{ urls []string }
 
 func (p *prefetchRecorder) Prefetch(raw string, _ ...int) { p.urls = append(p.urls, raw) }
+
+func TestFirstFetchDoesNotNotify(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/feed.xml" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprintf(w, rss, "http://"+r.Host)
+	}))
+	defer srv.Close()
+	st := newTestStore(t)
+	u := &store.User{Email: "u@example.org"}
+	if err := st.CreateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	feed, _, _ := st.GetOrCreateFeed(ctx, srv.URL+"/feed.xml")
+	if err := st.Subscribe(ctx, &store.Subscription{UserID: u.ID, FeedID: feed.ID, PushEnabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	rec := &recorder{got: map[int64]int{}}
+	if err := newTestFetcher(st, true, rec).FetchNow(ctx, feed); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.got) != 0 {
+		t.Errorf("backlog notified: %v", rec.got)
+	}
+	if entries, _ := st.ListEntries(ctx, u.ID, store.EntryFilter{UnreadOnly: true}); len(entries) != 2 {
+		t.Errorf("backlog not stored: %d entries", len(entries))
+	}
+}

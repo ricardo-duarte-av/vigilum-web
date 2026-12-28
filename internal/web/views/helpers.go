@@ -149,3 +149,14 @@ func feedStatus(f *store.Feed, nowMs int64) string {
 		return "Updated " + relTime(f.LastSuccessAt, nowMs) + " ago"
 	}
 }
+
+// pushLabel describes an app's push registration.
+func pushLabel(kind string) string {
+	switch kind {
+	case "fcm":
+		return "Notifications: FCM"
+	case "unifiedpush":
+		return "Notifications: UnifiedPush"
+	}
+	return "No push notifications"
+}

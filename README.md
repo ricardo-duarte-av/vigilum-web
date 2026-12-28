@@ -134,6 +134,31 @@ or deleted.
 - Feeds on private network addresses are refused unless
   `VIGILUM_FETCH_ALLOW_PRIVATE=true`.
 
+## Android app and push notifications
+
+The Vigilum app signs in through the web: enter the server's address, sign
+in (password or SSO) and approve the app. Signed-in apps are listed under
+*Account → Connected apps*, where they can be signed out. The app talks to
+the REST API at `/api/v1` ([OpenAPI spec](internal/web/openapi.yaml), also
+served at `/api/v1/openapi.yaml`).
+
+New articles can be pushed to the app, per feed (*Notify* in the feed's
+settings). Push messages are end-to-end encrypted to the device (RFC 8291):
+Google and UnifiedPush distributors cannot read them. They carry the title,
+feed, link and a thumbnail served by Vigilum, so the app shows the
+notification without contacting the article's site.
+
+- **UnifiedPush** works out of the box. Endpoints on private addresses (an
+  ntfy server on your LAN) need `VIGILUM_PUSH_ALLOW_PRIVATE=true`.
+- **FCM** needs the service account JSON of the *same Firebase project as
+  the app*; set `VIGILUM_FCM_SERVICE_ACCOUNT_FILE`. A build of the app from
+  another Firebase project cannot receive this server's FCM pushes and uses
+  UnifiedPush or polling instead.
+- Without either, the app polls (every 15 minutes at most).
+
+Admin alerts (failing feeds, push configuration errors) are emailed to
+`VIGILUM_ADMIN_EMAIL` when SMTP is set up.
+
 ## Configuration
 
 Defaults, then an optional YAML file (`-config`, see

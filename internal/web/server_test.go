@@ -20,6 +20,7 @@ import (
 	"github.com/ricardo-duarte-av/vigilum-web/internal/fetcher"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/imageproxy"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/mail"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/push"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
 )
@@ -36,6 +37,9 @@ type testEnv struct {
 	accounts *service.Accounts
 	feeds    *service.Feeds
 	images   *imageproxy.Proxy
+	apps     *service.Apps
+	push     *push.Notifier
+	fetcher  *fetcher.Fetcher
 }
 
 // newEnv starts Vigilum on a fresh SQLite database. idp may be nil.
@@ -67,12 +71,21 @@ func newEnv(t *testing.T, idp *fakeIDP, mutate ...func(*config.Config)) *testEnv
 	}
 	env.accounts = service.NewAccounts(st, mail.Disabled{}, cfg, zerolog.Nop())
 	cfg.Fetcher.AllowPrivate = true // test feeds are served from localhost
-	env.feeds = service.NewFeeds(st, fetcher.New(st, cfg, nil, zerolog.Nop()), zerolog.Nop())
 	env.images, err = imageproxy.New([]byte("test-key-test-key-test-key-12345"), t.TempDir(), time.Hour, true, "Vigilum/test", zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler = New(cfg, st, env.accounts, env.feeds, env.images, zerolog.Nop())
+	vapidKey, _ := push.NewVAPIDKey()
+	vapid, _ := push.NewVAPID(vapidKey, "https://vigilum.example")
+	env.push = push.NewNotifier(st, nil, push.NewUnifiedPush(vapid, true, "Vigilum/test"), env.images, zerolog.Nop())
+	env.push.Window = 50 * time.Millisecond
+	go env.push.Run(t.Context())
+	env.apps = service.NewApps(st, zerolog.Nop())
+	env.fetcher = fetcher.New(st, cfg, env.push, zerolog.Nop())
+	env.fetcher.SetPrefetcher(env.images)
+	go env.images.Run(t.Context())
+	env.feeds = service.NewFeeds(st, env.fetcher, zerolog.Nop())
+	handler = New(cfg, Deps{DB: st, Accounts: env.accounts, Feeds: env.feeds, Apps: env.apps, Images: env.images, Push: env.push}, zerolog.Nop())
 	return env
 }
 
@@ -155,7 +168,7 @@ func TestHealthAndReady(t *testing.T) {
 		t.Errorf("well-known: %s", body)
 	}
 
-	down := New(config.Default(), fakePinger{err: errors.New("down")}, env.accounts, env.feeds, nil, zerolog.Nop())
+	down := New(config.Default(), Deps{DB: fakePinger{err: errors.New("down")}, Accounts: env.accounts, Feeds: env.feeds, Apps: env.apps}, zerolog.Nop())
 	rec := httptest.NewRecorder()
 	down.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", "/readyz", nil))
 	if rec.Code != http.StatusServiceUnavailable {

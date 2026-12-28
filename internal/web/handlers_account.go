@@ -21,6 +21,13 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, status in
 		return
 	}
 	d.Identities = ids
+	if s.apps != nil {
+		if d.Apps, err = s.apps.List(r.Context(), currentUser(r)); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+	}
+	d.Now = time.Now().UnixMilli()
 	d.SSOEnabled = s.oidc != nil
 	d.SSOLabel = s.cfg.OIDC.ButtonLabel
 	s.render(w, r, status, views.AccountPage(s.shell(w, r, "Account"), d))

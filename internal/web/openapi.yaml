@@ -1,0 +1,343 @@
+openapi: 3.1.0
+info:
+  title: Vigilum API
+  version: "1"
+  description: |
+    REST API used by the Vigilum apps.
+
+    **Sign-in.** Apps are public OAuth 2.0 clients (authorization code with
+    PKCE S256). Read `GET /.well-known/vigilum` for the endpoints, open
+    `/oauth/authorize` in a browser tab (the user signs in with a password
+    or SSO), then exchange the code at `/oauth/token`. Access tokens last
+    one hour; refresh tokens rotate on every use and presenting a used one
+    signs the app out.
+
+    **Times** are Unix milliseconds. **Image paths** (`image`, `icon`, and
+    `src` in article HTML) are paths on this server (`/img/...`); prefix
+    them with the server's base URL and add `?w=<width>` for a thumbnail
+    (64, 160, 320, 640, 960 or 1280 px; other values round up). Apps never
+    need to contact the publishing websites; only an article's `url` leads
+    there, when the user chooses to open it.
+
+    **Push.** Apps register Web Push keys with `PUT /push`. Every push
+    payload is encrypted with RFC 8291 (aes128gcm). UnifiedPush delivers
+    the encrypted body as is; FCM data messages carry it base64url-encoded
+    in `data.p` (with `data.v = "1"`). The decrypted payload is a
+    `PushPayload`.
+servers:
+  - url: /api/v1
+security:
+  - bearer: []
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+  schemas:
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string, description: "Machine-readable code, e.g. not_found, invalid, invalid_token, conflict" }
+        message: { type: string }
+    User:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        email: { type: string }
+        name: { type: string }
+        is_admin: { type: boolean }
+    Folder:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        position: { type: integer }
+        updated_at: { type: integer, format: int64 }
+    Subscription:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        feed_id: { type: integer, format: int64 }
+        folder_id: { type: [integer, "null"], format: int64 }
+        title: { type: string, description: "Custom title, else the feed's" }
+        custom_title: { type: string }
+        feed_url: { type: string }
+        site_url: { type: string }
+        icon: { type: string, description: "Image path of the site icon, or empty" }
+        push: { type: boolean, description: "Notify about new articles" }
+        unread: { type: integer }
+        last_success_at: { type: integer, format: int64 }
+        error_count: { type: integer }
+        last_error: { type: string }
+        updated_at: { type: integer, format: int64 }
+    Enclosure:
+      type: object
+      properties:
+        url: { type: string }
+        type: { type: string }
+        length: { type: integer, format: int64 }
+    Entry:
+      type: object
+      description: An article as the user sees it. `id` is the article id.
+      properties:
+        id: { type: integer, format: int64 }
+        feed_id: { type: integer, format: int64 }
+        feed: { type: string }
+        url: { type: string, description: "The article on its website" }
+        title: { type: string }
+        author: { type: string }
+        summary: { type: string, description: "Plain-text excerpt" }
+        content: { type: string, description: "Sanitized HTML with image paths; only where noted" }
+        image: { type: string, description: "Lead image path, or empty" }
+        icon: { type: string, description: "Site icon path, or empty" }
+        enclosures: { type: array, items: { $ref: "#/components/schemas/Enclosure" } }
+        published_at: { type: integer, format: int64 }
+        read: { type: boolean }
+        starred: { type: boolean }
+        read_at: { type: integer, format: int64 }
+        starred_at: { type: integer, format: int64 }
+        updated_at: { type: integer, format: int64 }
+    Sync:
+      type: object
+      description: |
+        One page of changes. If `full`, replace the local cache with this
+        page and the following ones. Otherwise apply changes: upsert the
+        folders, subscriptions and entries listed, and remove deleted ones.
+        A deleted subscription also removes its entries that are not
+        starred. Changes may be repeated; apply them idempotently. Keep
+        calling with `cursor` while `more` is true, then store the cursor
+        for the next sync.
+      properties:
+        full: { type: boolean }
+        cursor: { type: string }
+        more: { type: boolean }
+        folders: { type: array, items: { $ref: "#/components/schemas/Folder" } }
+        subscriptions: { type: array, items: { $ref: "#/components/schemas/Subscription" } }
+        entries: { type: array, items: { $ref: "#/components/schemas/Entry" } }
+        deleted:
+          type: object
+          properties:
+            folders: { type: array, items: { type: integer, format: int64 } }
+            subscriptions: { type: array, items: { type: integer, format: int64 } }
+            entries: { type: array, items: { type: integer, format: int64 } }
+        unread: { type: integer }
+        starred: { type: integer }
+    PushPayload:
+      type: object
+      description: |
+        Decrypted push message. `entries`: new articles, newest first (at
+        most 3; `total` counts them all); enough to show a notification
+        without calling the API. `image` and `icon` are only set when a
+        drawable thumbnail is ready (`image` is 640 px wide; change `w` for
+        another size). `sync`: something changed, sync when convenient.
+        `test`: sent by `POST /push/test`.
+      properties:
+        type: { type: string, enum: [entries, sync, test] }
+        total: { type: integer }
+        entries:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, format: int64 }
+              feed_id: { type: integer, format: int64 }
+              feed: { type: string }
+              title: { type: string }
+              url: { type: string, description: "May be left out to fit the size limit" }
+              image: { type: string }
+              icon: { type: string }
+              published: { type: integer, format: int64 }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NoContent:
+      description: Done
+  parameters:
+    id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+paths:
+  /me:
+    get:
+      summary: The signed-in user
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+  /counts:
+    get:
+      summary: Unread counts
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  unread: { type: integer }
+                  starred: { type: integer }
+                  feeds: { type: object, additionalProperties: { type: integer }, description: "feed_id → unread" }
+                  folders: { type: object, additionalProperties: { type: integer }, description: "folder_id → unread" }
+  /folders:
+    get:
+      summary: List folders
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { folders: { type: array, items: { $ref: "#/components/schemas/Folder" } } } } } } }
+    post:
+      summary: Create a folder
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string } } } } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Folder" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+  /folders/{id}:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    patch:
+      summary: Rename a folder
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string } } } } } }
+      responses: { "204": { $ref: "#/components/responses/NoContent" }, "404": { $ref: "#/components/responses/Error" } }
+    delete:
+      summary: Delete a folder (its subscriptions move to no folder)
+      responses: { "204": { $ref: "#/components/responses/NoContent" }, "404": { $ref: "#/components/responses/Error" } }
+  /subscriptions:
+    get:
+      summary: List subscriptions
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { subscriptions: { type: array, items: { $ref: "#/components/schemas/Subscription" } } } } } } }
+    post:
+      summary: Subscribe to a feed or website address
+      description: The server looks for feeds on websites. If it finds several, it answers 200 with choices; subscribe again with one of their URLs.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [url], properties: { url: { type: string }, folder_id: { type: integer, format: int64 } } } } }
+      responses:
+        "201": { description: Subscribed, content: { application/json: { schema: { $ref: "#/components/schemas/Subscription" } } } }
+        "200":
+          description: Several feeds found
+          content:
+            application/json:
+              schema: { type: object, properties: { choices: { type: array, items: { type: object, properties: { url: { type: string }, title: { type: string } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /subscriptions/{id}:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    patch:
+      summary: Change folder, title or notifications (fields left out are kept)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { folder_id: { type: integer, format: int64, description: "0: no folder" }, title: { type: string }, push: { type: boolean } } }
+      responses: { "204": { $ref: "#/components/responses/NoContent" }, "404": { $ref: "#/components/responses/Error" } }
+    delete:
+      summary: Unsubscribe (starred articles are kept)
+      responses: { "204": { $ref: "#/components/responses/NoContent" }, "404": { $ref: "#/components/responses/Error" } }
+  /subscriptions/{id}/refresh:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post:
+      summary: Fetch the feed soon
+      responses: { "202": { description: Accepted }, "404": { $ref: "#/components/responses/Error" } }
+  /entries:
+    get:
+      summary: List entries, newest first (without content)
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [unread, all], default: unread } }
+        - { name: starred, in: query, schema: { type: boolean }, description: "Only starred (then status defaults to all)" }
+        - { name: feed_id, in: query, schema: { type: integer, format: int64 } }
+        - { name: folder_id, in: query, schema: { type: integer, format: int64 } }
+        - { name: before, in: query, schema: { type: string }, description: "The `next` value of the previous page" }
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { entries: { type: array, items: { $ref: "#/components/schemas/Entry" } }, next: { type: string, description: "Empty on the last page" } } }
+    patch:
+      summary: Mark entries read/unread and/or starred/unstarred
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [ids], properties: { ids: { type: array, maxItems: 1000, items: { type: integer, format: int64 } }, read: { type: boolean }, starred: { type: boolean } } }
+      responses: { "204": { $ref: "#/components/responses/NoContent" }, "400": { $ref: "#/components/responses/Error" } }
+  /entries/{id}:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    get:
+      summary: One entry with its content (does not mark it read)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Entry" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /entries/mark-all-read:
+    post:
+      summary: Mark all unread entries read, optionally in one feed or folder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                feed_id: { type: integer, format: int64 }
+                folder_id: { type: integer, format: int64 }
+                starred: { type: boolean }
+                up_to: { type: integer, format: int64, description: "Only entries the server had by then (what the user saw); default now" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { marked: { type: integer } } } } } }
+  /sync:
+    get:
+      summary: Changes since the last sync
+      description: |
+        Without a cursor (or with one the server no longer accepts) this is
+        a full sync: all folders and subscriptions, plus unread, starred and
+        recent (14 days) entries.
+      parameters:
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 200, maximum: 1000 }, description: "Entries per page (at most 200 with content)" }
+        - { name: content, in: query, schema: { type: boolean, default: true } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Sync" } } } }
+  /opml:
+    get:
+      summary: Export subscriptions
+      responses: { "200": { description: OPML, content: { text/x-opml: {} } } }
+    post:
+      summary: Import subscriptions (OPML body, at most 5 MB)
+      requestBody: { required: true, content: { text/x-opml: {}, application/xml: {} } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { added: { type: integer }, skipped: { type: integer }, failed: { type: integer } } } } } }
+  /push:
+    put:
+      summary: Register this app installation for push (replaces a previous registration)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, endpoint, p256dh, auth]
+              properties:
+                kind: { type: string, enum: [fcm, unifiedpush] }
+                endpoint: { type: string, description: "FCM registration token, or UnifiedPush endpoint URL" }
+                p256dh: { type: string, description: "Uncompressed P-256 public key, base64url" }
+                auth: { type: string, description: "16-byte auth secret, base64url" }
+      responses:
+        "200": { description: Registered }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Stop push to this app installation
+      responses: { "204": { $ref: "#/components/responses/NoContent" } }
+  /push/test:
+    post:
+      summary: Send a test push (type "test") to this app installation
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }

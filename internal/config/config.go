@@ -34,6 +34,7 @@ type Config struct {
 	FCM          FCMConfig        `yaml:"fcm"`
 	Fetcher      FetcherConfig    `yaml:"fetcher"`
 	Images       ImagesConfig     `yaml:"images"`
+	Push         PushConfig       `yaml:"push"`
 }
 
 type ServerConfig struct {
@@ -97,6 +98,14 @@ type FetcherConfig struct {
 	// AllowPrivate lets users subscribe to feeds on private, loopback and
 	// link-local addresses (e.g. a LAN service). Off by default, so users
 	// cannot make the server probe its own network.
+	AllowPrivate bool `yaml:"allow_private"`
+}
+
+// PushConfig controls UnifiedPush delivery (FCM is configured under fcm).
+type PushConfig struct {
+	// AllowPrivate lets apps register UnifiedPush endpoints on private
+	// addresses (e.g. an ntfy server on the LAN). Off by default, so users
+	// cannot make the server post to its own network.
 	AllowPrivate bool `yaml:"allow_private"`
 }
 
@@ -283,6 +292,7 @@ func applyEnv(cfg *Config, lookup lookupFunc) error {
 		boolean("VIGILUM_FETCH_ALLOW_PRIVATE", &cfg.Fetcher.AllowPrivate),
 		str("VIGILUM_IMAGE_CACHE_DIR", &cfg.Images.CacheDir),
 		num("VIGILUM_IMAGE_CACHE_DAYS", &cfg.Images.CacheDays),
+		boolean("VIGILUM_PUSH_ALLOW_PRIVATE", &cfg.Push.AllowPrivate),
 	}
 	if registration != "" {
 		cfg.Registration = RegistrationMode(strings.ToLower(registration))

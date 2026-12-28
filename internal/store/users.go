@@ -39,11 +39,12 @@ func (u *User) Name() string {
 
 const userColumns = "id, email, display_name, password_hash, is_admin, email_verified, disabled, created_at"
 
-func scanUser(row dbutil.Scannable) (*User, error) {
+// scanUser reads userColumns, then any extra columns into extra.
+func scanUser(row dbutil.Scannable, extra ...any) (*User, error) {
 	var u User
 	var hash sql.NullString
 	var created int64
-	err := row.Scan(&u.ID, &u.Email, &u.DisplayName, &hash, &u.IsAdmin, &u.EmailVerified, &u.Disabled, &created)
+	err := row.Scan(append([]any{&u.ID, &u.Email, &u.DisplayName, &hash, &u.IsAdmin, &u.EmailVerified, &u.Disabled, &created}, extra...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {

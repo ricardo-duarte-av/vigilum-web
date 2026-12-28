@@ -75,7 +75,8 @@ func (s *Server) withSession(next http.Handler) http.Handler {
 func (s *Server) setupGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if p == "/setup" || p == "/healthz" || p == "/readyz" || strings.HasPrefix(p, "/static/") || strings.HasPrefix(p, "/.well-known/") {
+		if p == "/setup" || p == "/healthz" || p == "/readyz" || strings.HasPrefix(p, "/static/") || strings.HasPrefix(p, "/.well-known/") ||
+			strings.HasPrefix(p, "/api/") || p == "/oauth/token" || p == "/oauth/revoke" || strings.HasPrefix(p, "/img/") {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -221,6 +221,11 @@ func (f *Feeds) Entries(ctx context.Context, u *store.User, filter store.EntryFi
 }
 
 // Open returns an entry with its content and marks it read.
+// Entry returns one entry with its content, leaving its read state alone.
+func (f *Feeds) Entry(ctx context.Context, u *store.User, itemID int64) (*store.Entry, error) {
+	return f.store.GetEntry(ctx, u.ID, itemID)
+}
+
 func (f *Feeds) Open(ctx context.Context, u *store.User, itemID int64) (*store.Entry, error) {
 	e, err := f.store.GetEntry(ctx, u.ID, itemID)
 	if err != nil {
