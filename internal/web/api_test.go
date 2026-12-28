@@ -59,6 +59,14 @@ func signInApp(t *testing.T, env *testEnv, c *http.Client, challenge string) str
 	if !strings.Contains(body, "Vigilum for Android") || !strings.Contains(body, "Pixel 10") {
 		t.Fatalf("consent page:\n%s", body)
 	}
+	// Browsers apply form-action to the redirect that answers Allow/Deny:
+	// the app's scheme must be allowed there, and only there.
+	if csp := r.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self' pt.aguiarvieira.vigilum:") {
+		t.Fatalf("consent page CSP does not allow the app's redirect: %s", csp)
+	}
+	if r2, _ := env.do(c, "GET", "/account", nil); !strings.HasSuffix(r2.Header.Get("Content-Security-Policy"), "form-action 'self'") {
+		t.Fatalf("other pages' CSP changed: %s", r2.Header.Get("Content-Security-Policy"))
+	}
 	q, _ := url.Parse(authorizeURL(challenge))
 	form := q.Query()
 	form.Set("decision", "allow")

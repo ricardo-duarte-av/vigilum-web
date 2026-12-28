@@ -110,7 +110,7 @@ func ConsentPage(s Shell, d ConsentData) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</strong>.</p><p class=\"hint\">It will be able to read and manage your feeds and articles, and send you notifications. You can sign it out at any time from your account page.</p><form method=\"post\" action=\"/oauth/authorize\" class=\"row\"><input type=\"hidden\" name=\"client_id\" value=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</strong>.</p><p class=\"hint\">It will be able to read and manage your feeds and articles, and send you notifications. You can sign it out at any time from your account page.</p><form method=\"post\" action=\"/oauth/authorize\" class=\"stack\"><input type=\"hidden\" name=\"client_id\" value=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

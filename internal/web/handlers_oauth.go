@@ -51,6 +51,13 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := currentUser(r)
+	// Allow and Deny post here and are answered with a redirect to the app's
+	// own scheme (pt.aguiarvieira.vigilum:/…): without it in form-action,
+	// browsers silently refuse to follow that redirect. The URI was checked
+	// against the client's registered ones.
+	if ru, err := url.Parse(req.RedirectURI); err == nil && ru.Scheme != "" && ru.Scheme != "http" && ru.Scheme != "https" {
+		w.Header().Set("Content-Security-Policy", contentSecurityPolicy("'self' "+ru.Scheme+":"))
+	}
 	s.render(w, r, http.StatusOK, views.ConsentPage(s.shell(w, r, "Sign in to "+req.Client.Name), views.ConsentData{
 		AppName: req.Client.Name, DeviceName: req.DeviceName, Email: u.Email, ClientID: req.Client.ID,
 		RedirectURI: req.RedirectURI, State: req.State, Challenge: req.CodeChallenge,

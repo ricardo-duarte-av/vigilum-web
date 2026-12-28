@@ -22,7 +22,7 @@ templ ConsentPage(s Shell, d ConsentData) {
 				wants to use your Vigilum account <strong>{ d.Email }</strong>.
 			</p>
 			<p class="hint">It will be able to read and manage your feeds and articles, and send you notifications. You can sign it out at any time from your account page.</p>
-			<form method="post" action="/oauth/authorize" class="row">
+			<form method="post" action="/oauth/authorize" class="stack">
 				<input type="hidden" name="client_id" value={ d.ClientID }/>
 				<input type="hidden" name="redirect_uri" value={ d.RedirectURI }/>
 				<input type="hidden" name="state" value={ d.State }/>

@@ -42,10 +42,17 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "+
-			"frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", contentSecurityPolicy("'self'"))
 		next.ServeHTTP(w, r)
 	})
+}
+
+// contentSecurityPolicy is the pages' CSP with the given form-action
+// sources. Browsers also apply form-action to where a form's response
+// redirects.
+func contentSecurityPolicy(formAction string) string {
+	return "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
+		"frame-ancestors 'none'; base-uri 'none'; form-action " + formAction
 }
 
 // withSession loads the signed-in user, if any, into the request context.

@@ -200,6 +200,19 @@ label.grow, form.grow, .grow { flex: 1; min-width: 12rem; }
 label.check { flex-direction: row; align-items: center; gap: .4rem; align-self: center; }
 form.row { gap: .6rem; }
 
+/* Sign-in, registration and consent cards: big touch targets, full-width
+   actions (these pages are also opened from the Android app). */
+.card.narrow input, .card.narrow select { min-height: 3rem; font-size: 1rem; }
+.card.narrow form > button, .card.narrow .button.wide { width: 100%; align-self: stretch; min-height: 3rem; font-size: 1rem; }
+form.stack { gap: .5rem; }
+form.stack > button.text { min-height: 3rem; }
+.card.narrow .links a { display: inline-block; padding: .5rem 0; }
+
+@media (max-width: 36rem) {
+  .card.narrow { margin: .5rem auto 1rem; padding: 1.25rem 1.1rem; }
+  .card.narrow h1, .card.narrow h2 { font-size: 1.5rem; }
+}
+
 @media (max-width: 52rem) {
   .reader { grid-template-columns: 1fr; }
   .sidebar { position: static; max-height: none; background: var(--surface-container); border-radius: var(--radius); padding: .25rem .5rem; }
