@@ -52,3 +52,7 @@ func (s *Store) Ping(ctx context.Context) error {
 func (s *Store) Close() error {
 	return s.DB.Close()
 }
+
+// closeRows closes a result set whose rows were fully read; the error (if
+// any) was already reported by rows.Err.
+func closeRows(rows interface{ Close() error }) { _ = rows.Close() }

@@ -16,6 +16,8 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/ricardo-duarte-av/vigilum-web/internal/config"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/mail"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/version"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/web"
@@ -91,9 +93,25 @@ func run(args []string) error {
 }
 
 func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.Logger) error {
+	sender, err := mail.New(cfg.SMTP, log)
+	if err != nil {
+		return err
+	}
+	if !sender.Enabled() {
+		log.Warn().Msg("SMTP is not configured: email verification and password reset by email are off")
+	}
+	if !strings.HasPrefix(cfg.Server.PublicURL, "https://") {
+		log.Warn().Str("public_url", cfg.Server.PublicURL).Msg("Public URL is not https: session cookies are not marked Secure")
+	}
+	accounts := service.NewAccounts(st, sender, cfg, log)
+	if err := accounts.LogSetupInstructions(ctx); err != nil {
+		return err
+	}
+	go accounts.RunCleanup(ctx)
+
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,
-		Handler:           web.New(cfg, st, log),
+		Handler:           web.New(cfg, st, accounts, log),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

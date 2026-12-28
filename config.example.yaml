@@ -4,6 +4,10 @@
 server:
   listen: ":8080"
   public_url: https://vigilum.example.org
+  # Take the client IP from X-Forwarded-For. Only behind a reverse proxy.
+  trust_proxy: false
+  # Token for the first-run /setup page. Empty: a random one is logged.
+  setup_token: ""
 
 database:
   # SQLite (default). The path is relative to the working directory; keep
@@ -30,6 +34,8 @@ oidc:
   client_id: ""
   client_secret: ""
   button_label: Sign in with SSO
+  # Create accounts on first SSO sign-in, whatever the registration mode.
+  auto_register: true
 
 smtp:
   host: ""

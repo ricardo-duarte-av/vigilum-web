@@ -145,15 +145,33 @@ The web pages also send a strict `Content-Security-Policy`.
 
 ### Web
 
-- Local accounts (email + password) and OIDC (generic; Authentik for testing).
-  An OIDC login with a verified email matching a local account links to it only
-  after the user confirms with the password.
-- Registration mode: `open`, `invite`, `closed` (admin setting). OIDC users
-  are created on first login only if registration allows it.
-- Server-side sessions, `HttpOnly; Secure; SameSite=Lax` cookie, CSRF tokens on
-  forms.
-- First admin: created with `vigilum admin create` or the first registered user
-  when no users exist (config switch).
+- **First run:** until an enabled local admin exists, every page redirects to
+  `/setup`. Setup needs a token from the server log (or
+  `VIGILUM_SETUP_TOKEN`), so a public, freshly deployed server cannot be
+  claimed by a stranger.
+- **Local admin invariant:** the server always keeps at least one enabled
+  admin with a password. Demoting, disabling or deleting the last one is
+  refused (checked in a transaction; rows locked on Postgres). Any other
+  account, including SSO-only ones, can be made admin.
+- Local accounts (email + password, argon2id) and OIDC (generic; Authentik
+  for testing, PKCE + state + nonce).
+- SSO sign-in with a verified email matching an existing local account links
+  them only after that account's password is entered. Users can link, unlink
+  (not their only sign-in method) and set a password from their account page.
+- Registration mode: `open`, `invite` (single-use invite links, optionally
+  bound to an email), `closed`. Config sets the default; an admin's choice in
+  the UI is stored in the database and wins. SSO creates accounts on first
+  sign-in unless `oidc.auto_register` is false, then it follows the mode.
+- Email (when SMTP is configured): verification of new accounts, password
+  reset (1 h links), alert to `admin.email` on new accounts. Without SMTP,
+  accounts are active at once and admins can set a temporary password.
+- Server-side sessions (30 days), `HttpOnly; SameSite=Lax` cookie, `Secure`
+  when the public URL is https. Changing or resetting a password ends other
+  sessions.
+- CSRF: Go's `http.CrossOriginProtection` (Fetch metadata / Origin checks)
+  instead of form tokens. Strict CSP without inline scripts.
+- Rate limits (in memory, per IP and per email): 10 failed sign-ins / setup /
+  link attempts per 15 min; 5 email-sending requests per hour.
 
 ### Android
 
@@ -278,9 +296,9 @@ planned yet.
 
 ## 12. Milestones
 
-1. **Scaffold** — config, logging, DB + migrations on both engines, healthz,
+1. **Scaffold** *(done)* — config, logging, DB + migrations on both engines, healthz,
    CI, Dockerfile.
-2. **Accounts** — local registration/login, registration modes, admin
+2. **Accounts** *(done)* — local registration/login, registration modes, admin
    bootstrap, sessions/CSRF, email verification and password reset, OIDC with
    Authentik.
 3. **Feeds** — subscribe with discovery, fetcher, sanitizing, list and card

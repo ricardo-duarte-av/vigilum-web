@@ -1,0 +1,130 @@
+package views
+
+type SetupForm struct {
+	Token string
+	Email string
+	Name  string
+	Error string
+}
+
+templ SetupPage(s Shell, f SetupForm) {
+	@Page(s) {
+		@Card("Set up Vigilum") {
+			<p>Create the local admin account for this server. It always signs in with a password, so you can get in even if SSO is down.</p>
+			<p class="hint">The setup token is printed in the server log (<code>docker compose logs vigilum</code>), or is the value of <code>VIGILUM_SETUP_TOKEN</code>.</p>
+			@ErrorText(f.Error)
+			<form method="post" action="/setup">
+				<label>Setup token <input name="token" required autocomplete="off" value={ f.Token }/></label>
+				<label>Email <input type="email" name="email" required autocomplete="email" value={ f.Email }/></label>
+				<label>Display name <input name="name" autocomplete="name" value={ f.Name }/></label>
+				<label>Password <input type="password" name="password" required minlength="10" autocomplete="new-password"/></label>
+				<label>Repeat password <input type="password" name="password2" required minlength="10" autocomplete="new-password"/></label>
+				<button type="submit">Create admin account</button>
+			</form>
+		}
+	}
+}
+
+type LoginForm struct {
+	Email        string
+	Error        string
+	Next         string
+	SSOLabel     string // empty when SSO is off
+	SSOHref      string
+	CanRegister  bool
+	CanResetPass bool
+}
+
+templ LoginPage(s Shell, f LoginForm) {
+	@Page(s) {
+		@Card("Sign in") {
+			@ErrorText(f.Error)
+			<form method="post" action="/login">
+				<input type="hidden" name="next" value={ f.Next }/>
+				<label>Email <input type="email" name="email" required autocomplete="username" value={ f.Email } autofocus/></label>
+				<label>Password <input type="password" name="password" required autocomplete="current-password"/></label>
+				<button type="submit">Sign in</button>
+			</form>
+			if f.SSOLabel != "" {
+				<div class="divider"><span>or</span></div>
+				<a class="button tonal wide" href={ templ.SafeURL(f.SSOHref) }>{ f.SSOLabel }</a>
+			}
+			<p class="links">
+				if f.CanResetPass {
+					<a href="/forgot-password">Forgot password?</a>
+				}
+				if f.CanRegister {
+					<a href="/register">Create an account</a>
+				}
+			</p>
+		}
+	}
+}
+
+type RegisterForm struct {
+	Email      string
+	Name       string
+	Invite     string
+	InviteMode bool
+	Error      string
+}
+
+templ RegisterPage(s Shell, f RegisterForm) {
+	@Page(s) {
+		@Card("Create an account") {
+			@ErrorText(f.Error)
+			<form method="post" action="/register">
+				if f.InviteMode {
+					<label>Invite code <input name="invite" required autocomplete="off" value={ f.Invite }/></label>
+				}
+				<label>Email <input type="email" name="email" required autocomplete="email" value={ f.Email }/></label>
+				<label>Display name <input name="name" autocomplete="name" value={ f.Name }/></label>
+				<label>Password <input type="password" name="password" required minlength="10" autocomplete="new-password"/></label>
+				<label>Repeat password <input type="password" name="password2" required minlength="10" autocomplete="new-password"/></label>
+				<button type="submit">Create account</button>
+			</form>
+			<p class="links"><a href="/login">Already have an account? Sign in</a></p>
+		}
+	}
+}
+
+templ ForgotPage(s Shell, errMsg string) {
+	@Page(s) {
+		@Card("Reset your password") {
+			<p>Enter your account's email. If it exists, we'll send a link to choose a new password.</p>
+			@ErrorText(errMsg)
+			<form method="post" action="/forgot-password">
+				<label>Email <input type="email" name="email" required autocomplete="email" autofocus/></label>
+				<button type="submit">Send reset link</button>
+			</form>
+		}
+	}
+}
+
+templ ResetPage(s Shell, token, errMsg string) {
+	@Page(s) {
+		@Card("Choose a new password") {
+			@ErrorText(errMsg)
+			<form method="post" action="/reset-password">
+				<input type="hidden" name="token" value={ token }/>
+				<label>New password <input type="password" name="password" required minlength="10" autocomplete="new-password" autofocus/></label>
+				<label>Repeat password <input type="password" name="password2" required minlength="10" autocomplete="new-password"/></label>
+				<button type="submit">Set password</button>
+			</form>
+		}
+	}
+}
+
+templ ConfirmLinkPage(s Shell, email, errMsg string) {
+	@Page(s) {
+		@Card("Link your SSO account") {
+			<p>An account with the email <strong>{ email }</strong> already exists. Enter its password to link it to your SSO sign-in. After that you can sign in either way.</p>
+			@ErrorText(errMsg)
+			<form method="post" action="/auth/oidc/confirm-link">
+				<label>Password <input type="password" name="password" required autocomplete="current-password" autofocus/></label>
+				<button type="submit">Link and sign in</button>
+			</form>
+			<p class="links"><a href="/login">Cancel</a></p>
+		}
+	}
+}

@@ -1,0 +1,81 @@
+package views
+
+import "github.com/ricardo-duarte-av/vigilum-web/internal/store"
+
+// Shell is the data every page needs.
+type Shell struct {
+	Title    string
+	User     *store.User
+	Flash    string
+	FlashErr bool
+}
+
+templ Page(s Shell) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="light dark"/>
+			<title>{ s.Title } · Vigilum</title>
+			<link rel="stylesheet" href="/static/style.css"/>
+		</head>
+		<body>
+			<header class="topbar">
+				<a class="brand" href="/">Vigilum</a>
+				if s.User != nil {
+					<nav>
+						<a href="/">Reader</a>
+						<a href="/account">Account</a>
+						if s.User.IsAdmin {
+							<a href="/admin/users">Admin</a>
+						}
+						<form method="post" action="/logout" class="inline">
+							<button type="submit" class="text">Sign out</button>
+						</form>
+					</nav>
+				}
+			</header>
+			<main>
+				if s.Flash != "" {
+					<p class={ "flash", templ.KV("error", s.FlashErr) } role="status">{ s.Flash }</p>
+				}
+				{ children... }
+			</main>
+		</body>
+	</html>
+}
+
+// Card is a centered panel for short forms (sign-in, setup…).
+templ Card(title string) {
+	<section class="card narrow">
+		<h1>{ title }</h1>
+		{ children... }
+	</section>
+}
+
+templ ErrorText(msg string) {
+	if msg != "" {
+		<p class="form-error" role="alert">{ msg }</p>
+	}
+}
+
+templ Message(s Shell, heading, body, linkHref, linkText string) {
+	@Page(s) {
+		@Card(heading) {
+			<p>{ body }</p>
+			if linkHref != "" {
+				<p><a class="button" href={ templ.SafeURL(linkHref) }>{ linkText }</a></p>
+			}
+		}
+	}
+}
+
+templ Home(s Shell) {
+	@Page(s) {
+		<section class="card">
+			<h1>Welcome, { s.User.Name() }</h1>
+			<p>Your feeds will appear here. Subscriptions and the list and card views come in the next milestone.</p>
+		</section>
+	}
+}

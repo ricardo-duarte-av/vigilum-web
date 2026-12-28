@@ -32,13 +32,16 @@ func TestEnvOverrides(t *testing.T) {
 		"VIGILUM_SMTP_PORT":               "465",
 		"VIGILUM_FETCH_INTERVAL":          "15m",
 		"VIGILUM_OIDC_CLIENT_SECRET_FILE": secret,
+		"VIGILUM_TRUST_PROXY":             "true",
+		"VIGILUM_OIDC_AUTO_REGISTER":      "false",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Server.PublicURL != "https://vigilum.example.org" || cfg.Database.Type != "postgres" ||
 		cfg.Registration != RegistrationOpen || cfg.SMTP.Port != 465 ||
-		cfg.Fetcher.Interval != 15*time.Minute || cfg.OIDC.ClientSecret != "s3cret" {
+		cfg.Fetcher.Interval != 15*time.Minute || cfg.OIDC.ClientSecret != "s3cret" ||
+		!cfg.Server.TrustProxy || cfg.OIDC.AutoRegister {
 		t.Fatalf("overrides not applied: %+v", cfg)
 	}
 }

@@ -7,6 +7,12 @@ linters:
     - misspell
     - noctx
     - sqlclosecheck
+  exclusions:
+    generated: lax
+    rules:
+      # The test helper closes response bodies itself.
+      - path: _test\.go
+        linters: [bodyclose]
 formatters:
   enable:
     - gofmt

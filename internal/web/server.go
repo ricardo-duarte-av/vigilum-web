@@ -4,15 +4,27 @@ package web
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/rs/zerolog"
 
 	"github.com/ricardo-duarte-av/vigilum-web/internal/config"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/version"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/web/views"
 )
+
+//go:embed static
+var staticFiles embed.FS
 
 // Pinger reports whether a dependency (the database) is reachable.
 type Pinger interface {
@@ -20,30 +32,92 @@ type Pinger interface {
 }
 
 type Server struct {
-	cfg config.Config
-	db  Pinger
-	log zerolog.Logger
-	mux *http.ServeMux
+	cfg      config.Config
+	db       Pinger
+	accounts *service.Accounts
+	oidc     *oidcClient
+	log      zerolog.Logger
+	handler  http.Handler
+	secure   bool // cookies get the Secure flag (public URL is https)
+
+	authFailures *limiter // failed sign-in / setup attempts
+	mailRequests *limiter // password-reset and similar email requests
+	links        *pendingLinks
 }
 
-func New(cfg config.Config, db Pinger, log zerolog.Logger) *Server {
-	s := &Server{cfg: cfg, db: db, log: log, mux: http.NewServeMux()}
-	s.routes()
+func New(cfg config.Config, db Pinger, accounts *service.Accounts, log zerolog.Logger) *Server {
+	s := &Server{
+		cfg:          cfg,
+		db:           db,
+		accounts:     accounts,
+		log:          log.With().Str("component", "web").Logger(),
+		secure:       strings.HasPrefix(cfg.Server.PublicURL, "https://"),
+		authFailures: newLimiter(10, 15*time.Minute),
+		mailRequests: newLimiter(5, time.Hour),
+		links:        newPendingLinks(),
+	}
+	if cfg.OIDC.Enabled() {
+		s.oidc = newOIDCClient(cfg)
+	}
+	mux := http.NewServeMux()
+	s.routes(mux)
+
+	cop := http.NewCrossOriginProtection()
+	if u, err := url.Parse(cfg.Server.PublicURL); err == nil {
+		// Allow form posts from the public origin even if a proxy rewrites Host.
+		_ = cop.AddTrustedOrigin(u.Scheme + "://" + u.Host)
+	}
+	s.handler = s.securityHeaders(cop.Handler(s.withSession(s.setupGate(mux))))
 	return s
 }
 
-func (s *Server) routes() {
-	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
-	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
-	s.mux.HandleFunc("GET /.well-known/vigilum", s.handleWellKnown)
-	s.mux.HandleFunc("GET /{$}", s.handleIndex)
+func (s *Server) routes(mux *http.ServeMux) {
+	static, _ := fs.Sub(staticFiles, "static")
+	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheFor(time.Hour, http.FileServerFS(static))))
+
+	mux.HandleFunc("GET /healthz", s.handleHealthz)
+	mux.HandleFunc("GET /readyz", s.handleReadyz)
+	mux.HandleFunc("GET /.well-known/vigilum", s.handleWellKnown)
+
+	mux.HandleFunc("GET /setup", s.handleSetupForm)
+	mux.HandleFunc("POST /setup", s.handleSetup)
+	mux.HandleFunc("GET /login", s.handleLoginForm)
+	mux.HandleFunc("POST /login", s.handleLogin)
+	mux.HandleFunc("POST /logout", s.handleLogout)
+	mux.HandleFunc("GET /register", s.handleRegisterForm)
+	mux.HandleFunc("POST /register", s.handleRegister)
+	mux.HandleFunc("GET /verify-email", s.handleVerifyEmail)
+	mux.HandleFunc("GET /forgot-password", s.handleForgotForm)
+	mux.HandleFunc("POST /forgot-password", s.handleForgot)
+	mux.HandleFunc("GET /reset-password", s.handleResetForm)
+	mux.HandleFunc("POST /reset-password", s.handleReset)
+
+	mux.HandleFunc("GET /auth/oidc/login", s.handleOIDCLogin)
+	mux.HandleFunc("GET /auth/oidc/callback", s.handleOIDCCallback)
+	mux.HandleFunc("GET /auth/oidc/confirm-link", s.handleConfirmLinkForm)
+	mux.HandleFunc("POST /auth/oidc/confirm-link", s.handleConfirmLink)
+
+	mux.HandleFunc("GET /{$}", s.requireUser(s.handleHome))
+	mux.HandleFunc("GET /account", s.requireUser(s.handleAccount))
+	mux.HandleFunc("POST /account/profile", s.requireUser(s.handleProfile))
+	mux.HandleFunc("POST /account/password", s.requireUser(s.handlePassword))
+	mux.HandleFunc("POST /account/sessions/end", s.requireUser(s.handleEndSessions))
+	mux.HandleFunc("POST /account/sso/unlink", s.requireUser(s.handleUnlinkSSO))
+
+	mux.HandleFunc("GET /admin", s.requireAdmin(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/admin/users", http.StatusSeeOther)
+	}))
+	mux.HandleFunc("GET /admin/users", s.requireAdmin(s.handleAdminUsers))
+	mux.HandleFunc("POST /admin/users/{id}/{action}", s.requireAdmin(s.handleAdminUserAction))
+	mux.HandleFunc("GET /admin/settings", s.requireAdmin(s.handleAdminSettings))
+	mux.HandleFunc("POST /admin/settings/registration", s.requireAdmin(s.handleRegistrationMode))
+	mux.HandleFunc("POST /admin/invites", s.requireAdmin(s.handleCreateInvite))
+	mux.HandleFunc("POST /admin/invites/{id}/revoke", s.requireAdmin(s.handleRevokeInvite))
 }
 
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "same-origin")
-	s.mux.ServeHTTP(w, r)
-}
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
+
+// --- Health and discovery ---
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -85,12 +159,17 @@ type WellKnownFCM struct {
 	ProjectID string `json:"project_id"`
 }
 
-func (s *Server) handleWellKnown(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleWellKnown(w http.ResponseWriter, r *http.Request) {
+	mode, err := s.accounts.RegistrationMode(r.Context())
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	doc := WellKnown{
 		Server:       "vigilum",
 		Version:      version.Version,
 		PublicURL:    s.cfg.Server.PublicURL,
-		Registration: string(s.cfg.Registration),
+		Registration: string(mode),
 		// FCM and UnifiedPush are advertised once the push milestone lands.
 	}
 	if s.cfg.OIDC.Enabled() {
@@ -100,14 +179,68 @@ func (s *Server) handleWellKnown(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, doc)
 }
 
-func (s *Server) handleIndex(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, http.StatusOK, views.Home(s.shell(w, r, "Reader")))
+}
+
+// --- Rendering helpers ---
+
+func (s *Server) shell(w http.ResponseWriter, r *http.Request, title string) views.Shell {
+	sh := views.Shell{Title: title, User: currentUser(r)}
+	sh.Flash, sh.FlashErr = s.takeFlash(w, r)
+	return sh
+}
+
+func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Vigilum</title></head>` +
-		`<body><h1>Vigilum</h1><p>Coming soon.</p></body></html>`))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	if err := c.Render(r.Context(), w); err != nil {
+		s.log.Error().Err(err).Str("path", r.URL.Path).Msg("Rendering page failed")
+	}
+}
+
+func (s *Server) serverError(w http.ResponseWriter, r *http.Request, err error) {
+	s.log.Error().Err(err).Str("method", r.Method).Str("path", r.URL.Path).Msg("Request failed")
+	s.render(w, r, http.StatusInternalServerError, views.Message(views.Shell{Title: "Error", User: currentUser(r)},
+		"Something went wrong", "The server could not complete this request. Try again; if it keeps happening, check the server log.", "/", "Home"))
+}
+
+func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, http.StatusNotFound, views.Message(views.Shell{Title: "Not found", User: currentUser(r)},
+		"Not found", "This page does not exist.", "/", "Home"))
+}
+
+// userError returns the message to show for err, if it is a user-facing one.
+func userError(err error) (string, bool) {
+	var ve service.ValidationError
+	if errors.As(err, &ve) {
+		return ve.Msg, true
+	}
+	for _, known := range []error{
+		service.ErrInvalidCredentials, service.ErrAccountDisabled, service.ErrEmailNotVerified,
+		service.ErrRegistrationClosed, service.ErrInviteRequired, service.ErrInviteInvalid,
+		service.ErrLastLocalAdmin, service.ErrNotAdmin, service.ErrSelf, service.ErrSetupDone,
+		service.ErrSetupToken, service.ErrTokenInvalid, service.ErrWrongPassword, service.ErrLastSignInMethod,
+		service.ErrNoPassword, service.ErrSSOEmailTaken, service.ErrSSONoEmail, service.ErrSSOCantLink,
+		store.ErrNotFound,
+	} {
+		if errors.Is(err, known) {
+			return known.Error(), true
+		}
+	}
+	return "", false
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func cacheFor(d time.Duration, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age="+itoa(int(d.Seconds())))
+		h.ServeHTTP(w, r)
+	})
 }

@@ -1,0 +1,259 @@
+package views
+
+import (
+	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
+)
+
+type AccountData struct {
+	Identities  []store.Identity
+	SSOEnabled  bool
+	SSOLabel    string
+	ProfileErr  string
+	PasswordErr string
+}
+
+templ AccountPage(s Shell, d AccountData) {
+	@Page(s) {
+		<h1>Account</h1>
+		<section class="card">
+			<h2>Profile</h2>
+			<p class="hint">Email: { s.User.Email }
+				if s.User.IsAdmin {
+					<span class="chip">Admin</span>
+				}
+			</p>
+			@ErrorText(d.ProfileErr)
+			<form method="post" action="/account/profile">
+				<label>Display name <input name="name" value={ s.User.DisplayName } autocomplete="name"/></label>
+				<button type="submit">Save</button>
+			</form>
+		</section>
+		<section class="card">
+			if s.User.IsLocal() {
+				<h2>Change password</h2>
+			} else {
+				<h2>Set a password</h2>
+				<p class="hint">You sign in with SSO. Setting a password lets you also sign in with your email.</p>
+			}
+			@ErrorText(d.PasswordErr)
+			<form method="post" action="/account/password">
+				if s.User.IsLocal() {
+					<label>Current password <input type="password" name="current" required autocomplete="current-password"/></label>
+				}
+				<label>New password <input type="password" name="password" required minlength="10" autocomplete="new-password"/></label>
+				<label>Repeat new password <input type="password" name="password2" required minlength="10" autocomplete="new-password"/></label>
+				<button type="submit">Save password</button>
+			</form>
+			<p class="hint">Changing your password signs you out on all other devices.</p>
+		</section>
+		if d.SSOEnabled || len(d.Identities) > 0 {
+			<section class="card">
+				<h2>Single sign-on</h2>
+				if len(d.Identities) == 0 {
+					<p>No SSO account is linked.</p>
+				}
+				<ul class="rows">
+					for _, id := range d.Identities {
+						<li>
+							<span><code>{ id.Issuer }</code> · { id.Subject }</span>
+							<form method="post" action="/account/sso/unlink" class="inline">
+								<input type="hidden" name="issuer" value={ id.Issuer }/>
+								<input type="hidden" name="subject" value={ id.Subject }/>
+								<button type="submit" class="text danger">Unlink</button>
+							</form>
+						</li>
+					}
+				</ul>
+				if d.SSOEnabled && len(d.Identities) == 0 {
+					<a class="button tonal" href="/auth/oidc/login?link=1">Link { d.SSOLabel }</a>
+				}
+			</section>
+		}
+		<section class="card">
+			<h2>Sessions</h2>
+			<form method="post" action="/account/sessions/end">
+				<button type="submit" class="tonal">Sign out all other devices</button>
+			</form>
+		</section>
+	}
+}
+
+type AdminUsersData struct {
+	Users    []service.UserRow
+	TempUser string
+	TempPass string
+}
+
+templ AdminNav(active string) {
+	<nav class="tabs">
+		<a href="/admin/users" class={ templ.KV("active", active == "users") }>Users</a>
+		<a href="/admin/settings" class={ templ.KV("active", active == "settings") }>Registration &amp; invites</a>
+	</nav>
+}
+
+templ AdminUsersPage(s Shell, d AdminUsersData) {
+	@Page(s) {
+		<h1>Admin</h1>
+		@AdminNav("users")
+		if d.TempPass != "" {
+			<section class="card notice">
+				<h2>New password for { d.TempUser }</h2>
+				<p>Give this temporary password to the user. It is shown only once; they should change it after signing in.</p>
+				<p><code class="big">{ d.TempPass }</code></p>
+			</section>
+		}
+		<section class="card">
+			<p class="hint">A local admin signs in with a password. The server always keeps at least one enabled local admin, so the last one cannot be demoted, disabled or deleted.</p>
+			<div class="table-wrap">
+				<table>
+					<thead>
+						<tr><th>User</th><th>Sign-in</th><th>Status</th><th>Actions</th></tr>
+					</thead>
+					<tbody>
+						for _, u := range d.Users {
+							<tr>
+								<td>
+									<strong>{ u.Name() }</strong>
+									<br/><span class="hint">{ u.Email }</span>
+								</td>
+								<td>
+									if u.IsLocal() {
+										<span class="chip">Password</span>
+									}
+									if u.SSOLinks > 0 {
+										<span class="chip">SSO</span>
+									}
+								</td>
+								<td>
+									if u.IsAdmin {
+										<span class="chip primary">Admin</span>
+									}
+									if u.Disabled {
+										<span class="chip danger">Disabled</span>
+									}
+									if !u.EmailVerified {
+										<span class="chip">Unverified</span>
+									}
+								</td>
+								<td>
+									<div class="actions">
+										@userAction(u.ID, "admin", adminLabel(u.IsAdmin), boolValue(!u.IsAdmin), "")
+										if u.ID != s.User.ID {
+											if u.Disabled {
+												@userAction(u.ID, "disabled", "Enable", "0", "")
+											} else {
+												@userAction(u.ID, "disabled", "Disable", "1", "")
+											}
+											@userAction(u.ID, "reset-password", "New password", "", "Give "+u.Email+" a new random password? They are signed out everywhere.")
+											@userAction(u.ID, "delete", "Delete", "", "Delete "+u.Email+" and all their data? This cannot be undone.")
+										}
+									</div>
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	}
+}
+
+// userAction is a one-button form. With confirm set, the button opens a
+// small confirmation step first (no JavaScript needed).
+templ userAction(id int64, action, label, value, confirm string) {
+	if confirm != "" {
+		<details class="confirm">
+			<summary class="danger">{ label }…</summary>
+			<form method="post" action={ templ.SafeURL(userActionURL(id, action)) }>
+				<p>{ confirm }</p>
+				<input type="hidden" name="confirm" value="yes"/>
+				<button type="submit" class="danger-filled">{ label }</button>
+			</form>
+		</details>
+	} else {
+		<form method="post" action={ templ.SafeURL(userActionURL(id, action)) } class="inline">
+			if value != "" {
+				<input type="hidden" name="value" value={ value }/>
+			}
+			<button type="submit" class="text">{ label }</button>
+		</form>
+	}
+}
+
+type AdminSettingsData struct {
+	Mode       string
+	Invites    []service.InviteRow
+	NewInvite  string
+	Error      string
+	Now        int64
+}
+
+templ AdminSettingsPage(s Shell, d AdminSettingsData) {
+	@Page(s) {
+		<h1>Admin</h1>
+		@AdminNav("settings")
+		<section class="card">
+			<h2>Registration</h2>
+			<p class="hint">Who can create a local account. SSO sign-ins create accounts on their own unless <code>VIGILUM_OIDC_AUTO_REGISTER=false</code>; then they follow this setting too.</p>
+			<form method="post" action="/admin/settings/registration">
+				<fieldset class="radios">
+					@modeOption("open", "Open", "Anyone can register.", d.Mode)
+					@modeOption("invite", "Invite only", "People need an invite link from an admin.", d.Mode)
+					@modeOption("closed", "Closed", "No new local accounts.", d.Mode)
+				</fieldset>
+				<button type="submit">Save</button>
+			</form>
+		</section>
+		<section class="card">
+			<h2>Invites</h2>
+			@ErrorText(d.Error)
+			if d.NewInvite != "" {
+				<div class="notice">
+					<p>Send this link to the person you invite. It is shown only once.</p>
+					<p><code class="big">{ d.NewInvite }</code></p>
+				</div>
+			}
+			<form method="post" action="/admin/invites" class="row">
+				<label>Only for this email (optional) <input type="email" name="email"/></label>
+				<label>
+					Valid for
+					<select name="days">
+						<option value="1">1 day</option>
+						<option value="7" selected>7 days</option>
+						<option value="30">30 days</option>
+					</select>
+				</label>
+				<button type="submit">Create invite</button>
+			</form>
+			if len(d.Invites) > 0 {
+				<ul class="rows">
+					for _, inv := range d.Invites {
+						<li>
+							<span>
+								if inv.Email != "" {
+									{ inv.Email }
+								} else {
+									Anyone
+								}
+								<span class="hint">· { inviteStatus(inv, d.Now) }</span>
+							</span>
+							if !inv.Used() {
+								<form method="post" action={ templ.SafeURL("/admin/invites/" + inv.ID + "/revoke") } class="inline">
+									<button type="submit" class="text danger">Revoke</button>
+								</form>
+							}
+						</li>
+					}
+				</ul>
+			}
+		</section>
+	}
+}
+
+templ modeOption(value, label, desc, current string) {
+	<label class="radio">
+		<input type="radio" name="mode" value={ value } checked?={ value == current }/>
+		<span><strong>{ label }</strong> <span class="hint">{ desc }</span></span>
+	</label>
+}

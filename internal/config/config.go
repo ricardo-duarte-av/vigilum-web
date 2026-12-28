@@ -40,6 +40,12 @@ type ServerConfig struct {
 	Listen string `yaml:"listen"`
 	// PublicURL is the externally visible base URL, e.g. https://vigilum.example.org.
 	PublicURL string `yaml:"public_url"`
+	// TrustProxy makes Vigilum take the client IP from X-Forwarded-For
+	// (last entry). Enable only behind a reverse proxy that sets it.
+	TrustProxy bool `yaml:"trust_proxy"`
+	// SetupToken, if set, is the token required to create the first admin.
+	// Otherwise a random one is generated and logged at startup.
+	SetupToken string `yaml:"setup_token"`
 }
 
 type LoggingConfig struct {
@@ -53,6 +59,9 @@ type OIDCConfig struct {
 	ClientID     string `yaml:"client_id"`
 	ClientSecret string `yaml:"client_secret"`
 	ButtonLabel  string `yaml:"button_label"`
+	// AutoRegister creates a Vigilum account on first SSO sign-in, whatever
+	// the registration mode. Control who may sign in at the provider.
+	AutoRegister bool `yaml:"auto_register"`
 }
 
 func (o OIDCConfig) Enabled() bool { return o.Issuer != "" }
@@ -98,7 +107,7 @@ func Default() Config {
 		}},
 		Logging:      LoggingConfig{Level: "info", Format: "json"},
 		Registration: RegistrationClosed,
-		OIDC:         OIDCConfig{ButtonLabel: "Sign in with SSO"},
+		OIDC:         OIDCConfig{ButtonLabel: "Sign in with SSO", AutoRegister: true},
 		SMTP:         SMTPConfig{Port: 587, Security: "starttls"},
 		Fetcher:      FetcherConfig{Interval: 30 * time.Minute, Workers: 8},
 	}
@@ -152,6 +161,9 @@ func (c Config) Validate() error {
 	}
 	if c.Database.URI == "" {
 		errs = append(errs, errors.New("database.uri is required"))
+	}
+	if c.Server.SetupToken != "" && len(c.Server.SetupToken) < 16 {
+		errs = append(errs, errors.New("server.setup_token must be at least 16 characters"))
 	}
 	if c.OIDC.Enabled() && c.OIDC.ClientID == "" {
 		errs = append(errs, errors.New("oidc.client_id is required when oidc.issuer is set"))
@@ -207,8 +219,23 @@ func applyEnv(cfg *Config, lookup lookupFunc) error {
 		*dst = d
 		return nil
 	}
+	boolean := func(name string, dst *bool) error {
+		v, ok, err := envValue(lookup, name)
+		if err != nil || !ok {
+			return err
+		}
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		*dst = b
+		return nil
+	}
 	var registration string
 	errs := []error{
+		boolean("VIGILUM_TRUST_PROXY", &cfg.Server.TrustProxy),
+		str("VIGILUM_SETUP_TOKEN", &cfg.Server.SetupToken),
+		boolean("VIGILUM_OIDC_AUTO_REGISTER", &cfg.OIDC.AutoRegister),
 		str("VIGILUM_LISTEN", &cfg.Server.Listen),
 		str("VIGILUM_PUBLIC_URL", &cfg.Server.PublicURL),
 		str("VIGILUM_DB_TYPE", &cfg.Database.Type),

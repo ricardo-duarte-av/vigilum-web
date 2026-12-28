@@ -55,6 +55,57 @@ Vigilum listens on `127.0.0.1:8080`; put a TLS reverse proxy in front of it.
 Images: `ghcr.io/ricardo-duarte-av/vigilum-web` (`latest` follows `main`).
 Database migrations run automatically on start.
 
+## First start: the admin account
+
+Every Vigilum server always has at least one **local admin**: an admin
+account that signs in with a password, so you can get in even when SSO is
+down. Until one exists, every page redirects to `/setup`.
+
+The setup page asks for a **setup token**, so that nobody else can claim a
+freshly deployed server. Find it in the log:
+
+```sh
+docker compose logs vigilum | grep setup_token
+```
+
+(or set your own with `VIGILUM_SETUP_TOKEN` before the first start). After
+setup, any other account, including SSO accounts, can be made admin under
+**Admin → Users**. The last enabled local admin cannot be demoted, disabled
+or deleted.
+
+## Accounts and sign-in
+
+- **Registration mode** (`VIGILUM_REGISTRATION`, or Admin → Registration &
+  invites): `open`, `invite` (admins create single-use invite links) or
+  `closed`.
+- **Email** (`VIGILUM_SMTP_*`): when configured, new accounts verify their
+  email address, users can reset their password by email, and
+  `VIGILUM_ADMIN_EMAIL` gets an alert for new accounts. Without SMTP,
+  accounts are active right away and admins reset passwords from the Users
+  page.
+- **SSO**: any OpenID Connect provider (see below). An SSO sign-in whose
+  verified email matches an existing account asks for that account's password
+  once, then links them. Users can also link or unlink SSO, and set a
+  password, on their Account page.
+
+### SSO with Authentik
+
+1. In Authentik, create an **OAuth2/OpenID Provider**: client type
+   *Confidential*, redirect URI `https://<your vigilum>/auth/oidc/callback`
+   (strict), scopes `openid`, `email`, `profile`.
+2. Create an **Application** using that provider, and bind the users or
+   groups who may use Vigilum.
+3. Set in `.env`:
+
+   ```sh
+   VIGILUM_OIDC_ISSUER=https://<your authentik>/application/o/<application-slug>/
+   VIGILUM_OIDC_CLIENT_ID=<client id>
+   VIGILUM_OIDC_CLIENT_SECRET=<client secret>
+   VIGILUM_OIDC_BUTTON_LABEL=Sign in with Authentik
+   ```
+
+4. `docker compose up -d` to apply.
+
 ## Configuration
 
 Defaults, then an optional YAML file (`-config`, see
@@ -64,7 +115,9 @@ variables (see [.env.sample](.env.sample)). Any variable can be given as
 
 ## Development
 
-Requires Go 1.27+ and a C compiler (SQLite uses cgo).
+Requires Go 1.27+ and a C compiler (SQLite uses cgo). Pages are
+[templ](https://templ.guide) templates; after editing a `.templ` file, run
+`go tool templ generate` and commit the generated `_templ.go` files.
 
 ```sh
 go test ./...
