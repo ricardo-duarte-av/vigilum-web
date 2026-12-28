@@ -54,6 +54,7 @@ internal/config/      YAML config + env overrides
 internal/store/       database access, migrations (Postgres + SQLite)
 internal/service/     business logic used by web, api and matrix
 internal/fetcher/     scheduler, HTTP fetch, parse, dedupe
+internal/live/        in-memory hub telling open pages that something changed
 internal/sanitize/    HTML cleaning for feed content
 internal/auth/        passwords, sessions, OIDC client, OAuth server for Android
 internal/web/         page handlers, templ templates, static assets (embedded)
@@ -362,6 +363,27 @@ Sent to `admin.email` when SMTP is configured:
   errors in a row), with their last error;
 - push credential and configuration errors (at most once a day each);
 - new registrations awaiting approval (milestone 2).
+
+### Live updates on the web
+
+Open reader and article pages follow changes made elsewhere — the app,
+another tab, the fetcher — without a reload:
+
+- `GET /events` (session cookie) is a Server-Sent Events stream. Events
+  carry no data: `changed` (read/star, subscriptions, folders) and `new`
+  (articles fetched). Heartbeats every 25 s keep proxies from closing it;
+  the stream ends after 30 minutes and the browser reconnects. At most 32
+  streams per user. With nginx, `X-Accel-Buffering: no` disables
+  buffering; Caddy needs nothing.
+- On an event (debounced), or when the tab becomes visible again, the page
+  asks `GET /live/state?ids=…&scope=…&id=…&up_to=…` for its rows'
+  read/starred flags, every unread count, and how many unread articles in
+  its scope were fetched after it was rendered. It updates rows and counts
+  in place and shows a "3 new articles" link instead of moving the list.
+- Asking for state rather than sending it in events keeps pages right
+  after a mark-all (no ids) or a missed event, and keeps the hub trivial.
+- The hub is in memory: with several server instances, each only sees
+  changes made through itself. Both endpoints log at debug level.
 
 ## 10. Matrix bot (milestone 5)
 

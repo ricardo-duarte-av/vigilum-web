@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/ricardo-duarte-av/vigilum-web/internal/fetcher"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/live"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
 )
 
@@ -25,7 +26,19 @@ type Discoverer interface {
 type Feeds struct {
 	store *store.Store
 	fetch Discoverer
+	live  *live.Hub
 	log   zerolog.Logger
+}
+
+// SetLive makes changes known to the user's open pages and apps.
+func (f *Feeds) SetLive(h *live.Hub) { f.live = h }
+
+// changed tells the user's listeners about a change, if err is nil.
+func (f *Feeds) changed(u *store.User, err error) error {
+	if err == nil {
+		f.live.Publish(u.ID, live.Changed)
+	}
+	return err
 }
 
 func NewFeeds(st *store.Store, d Discoverer, log zerolog.Logger) *Feeds {
@@ -66,11 +79,12 @@ func (f *Feeds) Subscribe(ctx context.Context, u *store.User, rawURL string, fol
 		}
 	}
 	sub.Feed, _ = f.store.GetFeed(ctx, feed.ID)
+	_ = f.changed(u, nil)
 	return sub, nil, nil
 }
 
 func (f *Feeds) Unsubscribe(ctx context.Context, u *store.User, subID int64) error {
-	return f.store.Unsubscribe(ctx, u.ID, subID)
+	return f.changed(u, f.store.Unsubscribe(ctx, u.ID, subID))
 }
 
 // UpdateSubscription changes a subscription's folder, title and push flag.
@@ -82,7 +96,7 @@ func (f *Feeds) UpdateSubscription(ctx context.Context, u *store.User, subID, fo
 	if len(title) > 200 {
 		return ValidationError{"title is too long"}
 	}
-	return f.store.UpdateSubscription(ctx, &store.Subscription{ID: subID, UserID: u.ID, FolderID: folderID, Title: title, PushEnabled: push})
+	return f.changed(u, f.store.UpdateSubscription(ctx, &store.Subscription{ID: subID, UserID: u.ID, FolderID: folderID, Title: title, PushEnabled: push}))
 }
 
 // RefreshFeed asks the fetcher to fetch a subscribed feed at its next pass.
@@ -142,7 +156,7 @@ func (f *Feeds) CreateFolder(ctx context.Context, u *store.User, name string) (*
 	if errors.Is(err, store.ErrFolderExists) {
 		return nil, ValidationError{err.Error()}
 	}
-	return fo, err
+	return fo, f.changed(u, err)
 }
 
 func (f *Feeds) RenameFolder(ctx context.Context, u *store.User, folderID int64, name string) error {
@@ -154,11 +168,11 @@ func (f *Feeds) RenameFolder(ctx context.Context, u *store.User, folderID int64,
 	if errors.Is(err, store.ErrFolderExists) {
 		return ValidationError{err.Error()}
 	}
-	return err
+	return f.changed(u, err)
 }
 
 func (f *Feeds) DeleteFolder(ctx context.Context, u *store.User, folderID int64) error {
-	return f.store.DeleteFolder(ctx, u.ID, folderID)
+	return f.changed(u, f.store.DeleteFolder(ctx, u.ID, folderID))
 }
 
 // --- Sidebar ---
@@ -222,6 +236,16 @@ func (f *Feeds) Entries(ctx context.Context, u *store.User, filter store.EntryFi
 
 // Open returns an entry with its content and marks it read.
 // Entry returns one entry with its content, leaving its read state alone.
+// EntryStates returns the read/starred flags of the user's entries among itemIDs.
+func (f *Feeds) EntryStates(ctx context.Context, u *store.User, itemIDs []int64) (map[int64]store.EntryState, error) {
+	return f.store.EntryStates(ctx, u.ID, itemIDs)
+}
+
+// CountEntries counts the user's entries matching filter.
+func (f *Feeds) CountEntries(ctx context.Context, u *store.User, filter store.EntryFilter) (int, error) {
+	return f.store.CountEntries(ctx, u.ID, filter)
+}
+
 func (f *Feeds) Entry(ctx context.Context, u *store.User, itemID int64) (*store.Entry, error) {
 	return f.store.GetEntry(ctx, u.ID, itemID)
 }
@@ -236,23 +260,28 @@ func (f *Feeds) Open(ctx context.Context, u *store.User, itemID int64) (*store.E
 			return nil, err
 		}
 		e.ReadAt = time.Now()
+		_ = f.changed(u, nil)
 	}
 	return e, nil
 }
 
 func (f *Feeds) SetRead(ctx context.Context, u *store.User, itemIDs []int64, read bool) error {
-	return f.store.SetRead(ctx, u.ID, itemIDs, read)
+	return f.changed(u, f.store.SetRead(ctx, u.ID, itemIDs, read))
 }
 
 func (f *Feeds) SetStarred(ctx context.Context, u *store.User, itemID int64, starred bool) error {
-	return f.store.SetStarred(ctx, u.ID, itemID, starred)
+	return f.changed(u, f.store.SetStarred(ctx, u.ID, itemID, starred))
 }
 
 // MarkAllRead marks entries matching filter, fetched up to upTo, as read.
 func (f *Feeds) MarkAllRead(ctx context.Context, u *store.User, filter store.EntryFilter, upTo time.Time) (int64, error) {
 	filter.MaxFetchedAt = upTo
 	filter.BeforePublished, filter.BeforeID = time.Time{}, 0
-	return f.store.MarkAllRead(ctx, u.ID, filter)
+	n, err := f.store.MarkAllRead(ctx, u.ID, filter)
+	if n > 0 {
+		_ = f.changed(u, err)
+	}
+	return n, err
 }
 
 // --- OPML ---
@@ -290,6 +319,7 @@ const maxImportFeeds = 2000
 // outlines without a feed URL become folders; deeper nesting is flattened
 // into them. New feeds are fetched by the scheduler shortly after.
 func (f *Feeds) ImportOPML(ctx context.Context, u *store.User, r io.Reader) (ImportResult, error) {
+	defer func() { _ = f.changed(u, nil) }()
 	var doc opmlDoc
 	dec := xml.NewDecoder(io.LimitReader(r, 5<<20))
 	dec.Strict = false

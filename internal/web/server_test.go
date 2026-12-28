@@ -19,6 +19,7 @@ import (
 	"github.com/ricardo-duarte-av/vigilum-web/internal/config"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/fetcher"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/imageproxy"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/live"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/mail"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/push"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
@@ -40,6 +41,7 @@ type testEnv struct {
 	apps     *service.Apps
 	push     *push.Notifier
 	fetcher  *fetcher.Fetcher
+	live     *live.Hub
 }
 
 // newEnv starts Vigilum on a fresh SQLite database. idp may be nil.
@@ -85,7 +87,10 @@ func newEnv(t *testing.T, idp *fakeIDP, mutate ...func(*config.Config)) *testEnv
 	env.fetcher.SetPrefetcher(env.images)
 	go env.images.Run(t.Context())
 	env.feeds = service.NewFeeds(st, env.fetcher, zerolog.Nop())
-	handler = New(cfg, Deps{DB: st, Accounts: env.accounts, Feeds: env.feeds, Apps: env.apps, Images: env.images, Push: env.push}, zerolog.Nop())
+	env.live = live.NewHub()
+	env.feeds.SetLive(env.live)
+	env.fetcher.SetObserver(func(users []int64) { env.live.PublishMany(users, live.New) })
+	handler = New(cfg, Deps{DB: st, Accounts: env.accounts, Feeds: env.feeds, Apps: env.apps, Images: env.images, Push: env.push, Live: env.live}, zerolog.Nop())
 	return env
 }
 

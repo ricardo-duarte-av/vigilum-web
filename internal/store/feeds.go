@@ -466,6 +466,9 @@ type EntryFilter struct {
 	// MaxFetchedAt limits to items fetched at or before this time (for
 	// "mark all read" up to what the user has seen).
 	MaxFetchedAt time.Time
+	// MinFetchedAt limits to items fetched strictly after this time (new
+	// since a page was shown).
+	MinFetchedAt time.Time
 }
 
 // where builds the shared WHERE clause; args[0] is the user ID.
@@ -495,6 +498,9 @@ func (f EntryFilter) where(userID int64) (string, []any) {
 	}
 	if !f.MaxFetchedAt.IsZero() {
 		b.WriteString(" AND i.fetched_at<=" + arg(f.MaxFetchedAt.UnixMilli()))
+	}
+	if !f.MinFetchedAt.IsZero() {
+		b.WriteString(" AND i.fetched_at>" + arg(f.MinFetchedAt.UnixMilli()))
 	}
 	return b.String(), args
 }
@@ -589,6 +595,52 @@ func (s *Store) MarkAllRead(ctx context.Context, userID int64, f EntryFilter) (i
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// CountEntries counts the entries matching f (Limit and the cursor are
+// ignored).
+func (s *Store) CountEntries(ctx context.Context, userID int64, f EntryFilter) (int, error) {
+	f.BeforePublished, f.BeforeID, f.Limit = time.Time{}, 0, 0
+	where, args := f.where(userID)
+	var n int
+	err := s.DB.QueryRow(ctx, "SELECT COUNT(*) FROM entries e JOIN items i ON i.id=e.item_id WHERE "+where, args...).Scan(&n)
+	return n, err
+}
+
+// EntryState is an entry's read and starred flags.
+type EntryState struct {
+	Read    bool
+	Starred bool
+}
+
+// EntryStates returns the flags of the user's entries among itemIDs; ids
+// that are not the user's are left out.
+func (s *Store) EntryStates(ctx context.Context, userID int64, itemIDs []int64) (map[int64]EntryState, error) {
+	out := map[int64]EntryState{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	args := []any{userID}
+	ph := make([]string, len(itemIDs))
+	for i, id := range itemIDs {
+		args = append(args, id)
+		ph[i] = fmt.Sprintf("$%d", i+2)
+	}
+	rows, err := s.DB.Query(ctx, "SELECT item_id, read_at IS NOT NULL, starred_at IS NOT NULL FROM entries WHERE user_id=$1 AND item_id IN ("+
+		strings.Join(ph, ",")+")", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows)
+	for rows.Next() {
+		var id int64
+		var st EntryState
+		if err := rows.Scan(&id, &st.Read, &st.Starred); err != nil {
+			return nil, err
+		}
+		out[id] = st
+	}
+	return out, rows.Err()
 }
 
 // Counts are the user's unread totals.

@@ -52,6 +52,7 @@ type Fetcher struct {
 	ua       string
 
 	prefetcher ImagePrefetcher
+	observer   func(userIDs []int64)
 	log        zerolog.Logger
 	notifier   Notifier
 
@@ -267,6 +268,13 @@ func (f *Fetcher) fetch(ctx context.Context, feed *store.Feed) error {
 		return err
 	}
 	f.updateIcon(ctx, feed, res.SiteURL, feedImage)
+	if len(perUser) > 0 && f.observer != nil {
+		users := make([]int64, 0, len(perUser))
+		for id := range perUser {
+			users = append(users, id)
+		}
+		f.observer(users)
+	}
 	// A feed's first fetch brings in its backlog, not news: notify only
 	// about entries found on later fetches.
 	if len(perUser) > 0 && f.notifier != nil && !feed.LastSuccessAt.IsZero() {
@@ -345,6 +353,10 @@ type ImagePrefetcher interface {
 // SetPrefetcher makes the fetcher queue the images of new and changed items
 // and site icons.
 func (f *Fetcher) SetPrefetcher(p ImagePrefetcher) { f.prefetcher = p }
+
+// SetObserver is called with the users who got new entries from a fetch,
+// including a feed's first fetch (unlike the notifier).
+func (f *Fetcher) SetObserver(o func(userIDs []int64)) { f.observer = o }
 
 // Widths the web UI shows images at: list thumbnails and cards (320, 640),
 // the article (1280) and icons (64, 160 for card placeholders).

@@ -21,6 +21,7 @@ import (
 	"github.com/ricardo-duarte-av/vigilum-web/internal/config"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/fetcher"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/imageproxy"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/live"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/mail"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/push"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
@@ -167,17 +168,22 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 	}
 	go notifier.Run(ctx)
 
+	hub := live.NewHub()
 	fetch := fetcher.New(st, cfg, notifier, log)
 	fetch.SetPrefetcher(images)
+	fetch.SetObserver(func(users []int64) { hub.PublishMany(users, live.New) })
 	go fetch.Run(ctx)
 	feeds := service.NewFeeds(st, fetch, log)
+	feeds.SetLive(hub)
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,
-		Handler:           web.New(cfg, web.Deps{DB: st, Accounts: accounts, Feeds: feeds, Apps: apps, Images: images, Push: notifier}, log),
+		Handler:           web.New(cfg, web.Deps{DB: st, Accounts: accounts, Feeds: feeds, Apps: apps, Images: images, Push: notifier, Live: hub}, log),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
+	// Open event streams end on shutdown instead of holding it up.
+	srv.RegisterOnShutdown(hub.Close)
 	errCh := make(chan error, 1)
 	go func() {
 		log.Info().Str("listen", cfg.Server.Listen).Str("public_url", cfg.Server.PublicURL).

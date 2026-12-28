@@ -29,7 +29,7 @@ templ Reader(s Shell, d ReaderData) {
 	@Page(s) {
 		<div class="reader">
 			@Sidebar(d)
-			<section class="feed-pane">
+			<section class="feed-pane" data-live data-scope={ d.Scope.Kind } data-id={ strconv.FormatInt(d.Scope.ID, 10) } data-up-to={ strconv.FormatInt(liveUpTo(d), 10) }>
 				<header class="pane-head">
 					<h1>{ d.Scope.Title }</h1>
 					<div class="toolbar">
@@ -91,12 +91,12 @@ templ Sidebar(d ReaderData) {
 		<details open class="sidebar-box">
 			<summary>Feeds</summary>
 			<ul class="nav-list">
-				@navItem("/", "All articles", d.Overview.Counts.Unread, d.Scope.Kind == "all")
-				@navItem("/?starred=1&show=all", "Starred", d.Overview.Counts.Starred, d.Scope.Kind == "starred")
+				@navItem("/", "All articles", "unread", d.Overview.Counts.Unread, d.Scope.Kind == "all")
+				@navItem("/?starred=1&show=all", "Starred", "starred", d.Overview.Counts.Starred, d.Scope.Kind == "starred")
 			</ul>
 			for _, g := range d.Overview.Groups {
 				<details open class="folder">
-					<summary>
+					<summary data-folder={ strconv.FormatInt(g.Folder.ID, 10) }>
 						<a href={ templ.SafeURL("/?folder=" + strconv.FormatInt(g.Folder.ID, 10)) } class={ templ.KV("active", d.Scope.Kind == "folder" && d.Scope.ID == g.Folder.ID) }>{ g.Folder.Name }</a>
 						if g.Unread > 0 {
 							<span class="count">{ strconv.Itoa(g.Unread) }</span>
@@ -128,9 +128,10 @@ templ FeedIcon(icon, title string) {
 	}
 }
 
-templ navItem(href, label string, count int, active bool) {
+// navItem is a sidebar link; total names its live count ("unread", "starred").
+templ navItem(href, label, total string, count int, active bool) {
 	<li>
-		<a href={ templ.SafeURL(href) } class={ templ.KV("active", active) }>
+		<a href={ templ.SafeURL(href) } class={ templ.KV("active", active) } data-total={ total }>
 			<span>{ label }</span>
 			if count > 0 {
 				<span class="count">{ strconv.Itoa(count) }</span>
@@ -141,7 +142,7 @@ templ navItem(href, label string, count int, active bool) {
 
 templ feedNavItem(sub *store.Subscription, scope Scope) {
 	<li>
-		<a href={ templ.SafeURL("/?feed=" + strconv.FormatInt(sub.FeedID, 10)) } class={ templ.KV("active", scope.Kind == "feed" && scope.ID == sub.FeedID), templ.KV("failing", sub.Feed.ErrorCount >= 3) }>
+		<a data-feed={ strconv.FormatInt(sub.FeedID, 10) } href={ templ.SafeURL("/?feed=" + strconv.FormatInt(sub.FeedID, 10)) } class={ templ.KV("active", scope.Kind == "feed" && scope.ID == sub.FeedID), templ.KV("failing", sub.Feed.ErrorCount >= 3) }>
 			@FeedIcon(sub.Feed.IconURL, sub.DisplayTitle())
 			<span class="label">{ sub.DisplayTitle() }</span>
 			if sub.Unread > 0 {
@@ -222,7 +223,7 @@ templ moreButton(url string) {
 }
 
 templ StarButton(id int64, starred bool) {
-	<form method="post" action={ templ.SafeURL(itemURL(id) + "/star") } class="inline"
+	<form method="post" action={ templ.SafeURL(itemURL(id) + "/star") } class="inline" data-entry={ strconv.FormatInt(id, 10) } data-toggle="star"
 		hx-post={ itemURL(id) + "/star" } hx-swap="outerHTML">
 		<input type="hidden" name="value" value={ boolValue(!starred) }/>
 		<button type="submit" class={ "icon", templ.KV("on", starred) } title={ starLabel(starred) } aria-label={ starLabel(starred) } aria-pressed={ strconv.FormatBool(starred) }>
@@ -236,7 +237,7 @@ templ StarButton(id int64, starred bool) {
 }
 
 templ ReadButton(id int64, read bool) {
-	<form method="post" action={ templ.SafeURL(itemURL(id) + "/read") } class="inline"
+	<form method="post" action={ templ.SafeURL(itemURL(id) + "/read") } class="inline" data-entry={ strconv.FormatInt(id, 10) } data-toggle="read"
 		hx-post={ itemURL(id) + "/read" } hx-swap="outerHTML">
 		<input type="hidden" name="value" value={ boolValue(!read) }/>
 		<button type="submit" class={ "icon", templ.KV("on", !read) } title={ readLabel(read) } aria-label={ readLabel(read) }>
@@ -253,7 +254,7 @@ templ Article(s Shell, d ReaderData, e *store.Entry, enclosures []store.Enclosur
 	@Page(s) {
 		<div class="reader">
 			@Sidebar(d)
-			<article class="article card">
+			<article class="article card" data-live>
 				<p class="entry-meta">
 					@FeedIcon(e.IconURL, e.FeedTitle)
 					<a href={ templ.SafeURL("/?feed=" + strconv.FormatInt(e.FeedID, 10)) }>{ e.FeedTitle }</a>

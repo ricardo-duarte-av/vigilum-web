@@ -70,6 +70,15 @@ func readerURL(sc Scope, showAll bool, view string) string {
 func itemURL(id int64) string { return "/items/" + strconv.FormatInt(id, 10) }
 func subURL(id int64) string  { return "/subscriptions/" + strconv.FormatInt(id, 10) }
 
+// liveUpTo is the time after which fetched articles count as new for the
+// page: the newest shown, or now when the list is empty.
+func liveUpTo(d ReaderData) int64 {
+	if d.UpTo > 0 {
+		return d.UpTo
+	}
+	return d.Now
+}
+
 func starLabel(starred bool) string {
 	if starred {
 		return "Unstar"

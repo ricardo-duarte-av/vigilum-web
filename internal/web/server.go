@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/ricardo-duarte-av/vigilum-web/internal/config"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/live"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/version"
@@ -53,6 +54,7 @@ type Server struct {
 	// tokenFailures caps failed token-endpoint requests per IP.
 	tokenFailures *limiter
 	links         *pendingLinks
+	live          *live.Hub
 }
 
 // ImageProxy serves third-party images (see package imageproxy).
@@ -78,6 +80,7 @@ type Deps struct {
 	Apps     *service.Apps
 	Images   ImageProxy
 	Push     Push
+	Live     *live.Hub // nil: no live updates
 }
 
 func New(cfg config.Config, d Deps, log zerolog.Logger) *Server {
@@ -96,6 +99,7 @@ func New(cfg config.Config, d Deps, log zerolog.Logger) *Server {
 		authFailures:   newLimiter(10, 15*time.Minute),
 		mailRequests:   newLimiter(5, time.Hour),
 		links:          newPendingLinks(),
+		live:           d.Live,
 	}
 	if cfg.OIDC.Enabled() {
 		s.oidc = newOIDCClient(cfg)
@@ -149,6 +153,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /{$}", s.requireUser(s.handleReader))
 	mux.HandleFunc("GET /items/{id}", s.requireUser(s.handleItem))
+	mux.HandleFunc("GET /events", s.handleEvents)
+	mux.HandleFunc("GET /live/state", s.handleLiveState)
 	mux.HandleFunc("POST /items/{id}/{action}", s.requireUser(s.handleItemToggle))
 	mux.HandleFunc("POST /entries/mark-all-read", s.requireUser(s.handleMarkAllRead))
 	mux.HandleFunc("GET /feeds", s.requireUser(s.handleFeeds))

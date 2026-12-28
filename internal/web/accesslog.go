@@ -44,10 +44,10 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// quietPath reports requests logged only at debug level: assets, images and
-// health checks, which would otherwise drown the log.
+// quietPath reports requests logged only at debug level: assets, images,
+// live updates and health checks, which would otherwise drown the log.
 func quietPath(p string) bool {
-	return strings.HasPrefix(p, "/static/") || strings.HasPrefix(p, "/img/") ||
+	return strings.HasPrefix(p, "/static/") || strings.HasPrefix(p, "/img/") || p == "/events" || p == "/live/state" ||
 		p == "/healthz" || p == "/readyz" || p == "/favicon.ico"
 }
 
