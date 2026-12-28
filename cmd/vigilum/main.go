@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -35,8 +36,10 @@ Commands:
   migrate   apply database migrations and exit
   version   print the version
 
-Configuration is read from the optional YAML file, then VIGILUM_* environment
-variables. See config.example.yaml and .env.sample.
+Configuration is read from the YAML file (-config, VIGILUM_CONFIG, or else
+config.yaml in the working directory if present), then VIGILUM_* environment
+variables. Flags may come before or after the command. See config.example.yaml
+and .env.sample.
 `
 
 func main() {
@@ -45,6 +48,10 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// defaultConfigFile is read from the working directory when no config file
+// is given.
+const defaultConfigFile = "config.yaml"
 
 func run(args []string) error {
 	fs := flag.NewFlagSet("vigilum", flag.ContinueOnError)
@@ -56,6 +63,14 @@ func run(args []string) error {
 	cmd := "serve"
 	if fs.NArg() > 0 {
 		cmd = fs.Arg(0)
+		// Flags may also follow the command ("serve -config x").
+		if err := fs.Parse(fs.Args()[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() > 0 {
+			fs.Usage()
+			return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+		}
 	}
 	if cmd == "version" {
 		fmt.Println(version.Version)
@@ -66,13 +81,27 @@ func run(args []string) error {
 		return fmt.Errorf("unknown command %q", cmd)
 	}
 
-	cfg, err := config.Load(*configPath)
+	// Without -config or VIGILUM_CONFIG, use config.yaml in the working
+	// directory (/data in the Docker image) if there is one.
+	path := *configPath
+	if path == "" {
+		if _, err := os.Stat(defaultConfigFile); err == nil {
+			path = defaultConfigFile
+		}
+	}
+	cfg, err := config.Load(path)
 	if err != nil {
 		return err
 	}
 	log, err := newLogger(cfg.Logging)
 	if err != nil {
 		return err
+	}
+	if path != "" {
+		abs, _ := filepath.Abs(path)
+		log.Info().Str("file", abs).Msg("Loaded configuration file")
+	} else {
+		log.Info().Msg("No configuration file; using defaults and VIGILUM_* environment variables")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

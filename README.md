@@ -161,7 +161,9 @@ Admin alerts (failing feeds, push configuration errors) are emailed to
 
 ## Configuration
 
-Defaults, then an optional YAML file (`-config`, see
+Defaults, then an optional YAML file (`-config <file>` or
+`VIGILUM_CONFIG`; otherwise `config.yaml` in the working directory if it
+exists, which is `/data/config.yaml` in Docker; see
 [config.example.yaml](config.example.yaml)), then `VIGILUM_*` environment
 variables (see [.env.sample](.env.sample)). Any variable can be given as
 `VIGILUM_X_FILE` to read the value from a file.
