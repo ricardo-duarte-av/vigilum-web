@@ -59,6 +59,9 @@ fetcher:
   workers: 8
   # Allow feeds on private/LAN/loopback addresses.
   allow_private: false
+  # Serve a feed of test articles at <public_url>/sample/ (fresh on every
+  # start, plus a new article every 15 minutes), to try the readers.
+  sample_feed: false
 
 # Article images and site icons are served through Vigilum and cached here.
 images:

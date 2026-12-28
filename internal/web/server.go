@@ -55,6 +55,7 @@ type Server struct {
 	tokenFailures *limiter
 	links         *pendingLinks
 	live          *live.Hub
+	sample        http.Handler
 }
 
 // ImageProxy serves third-party images (see package imageproxy).
@@ -81,6 +82,8 @@ type Deps struct {
 	Images   ImageProxy
 	Push     Push
 	Live     *live.Hub // nil: no live updates
+	// Sample serves the test feed under /sample/; nil when it is off.
+	Sample http.Handler
 }
 
 func New(cfg config.Config, d Deps, log zerolog.Logger) *Server {
@@ -100,6 +103,7 @@ func New(cfg config.Config, d Deps, log zerolog.Logger) *Server {
 		mailRequests:   newLimiter(5, time.Hour),
 		links:          newPendingLinks(),
 		live:           d.Live,
+		sample:         d.Sample,
 	}
 	if cfg.OIDC.Enabled() {
 		s.oidc = newOIDCClient(cfg)
@@ -154,6 +158,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", s.requireUser(s.handleReader))
 	mux.HandleFunc("GET /items/{id}", s.requireUser(s.handleItem))
 	mux.HandleFunc("GET /events", s.handleEvents)
+	if s.sample != nil {
+		mux.Handle("GET /sample/", s.sample)
+	}
 	mux.HandleFunc("GET /live/state", s.handleLiveState)
 	mux.HandleFunc("POST /items/{id}/{action}", s.requireUser(s.handleItemToggle))
 	mux.HandleFunc("POST /entries/mark-all-read", s.requireUser(s.handleMarkAllRead))

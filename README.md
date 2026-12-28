@@ -133,6 +133,13 @@ or deleted.
 - **Site icons** are looked up from each site's page about once a week.
 - Feeds on private network addresses are refused unless
   `VIGILUM_FETCH_ALLOW_PRIVATE=true`.
+- **Sample feed** for testing: with `VIGILUM_SAMPLE_FEED=true`
+  (`fetcher.sample_feed`), the server serves test articles at
+  `<public URL>/sample/` covering everything the readers render
+  (formatting, lists, quotes, code, images, tables, video and embeds, a
+  podcast, unsafe markup, other scripts). Subscribe to that address. Every
+  start makes a fresh unread set, and a new article appears every 15
+  minutes (seen at the next fetch), to try live updates and notifications.
 
 ## Android app and push notifications
 

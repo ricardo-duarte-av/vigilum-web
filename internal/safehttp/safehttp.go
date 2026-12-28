@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -56,7 +59,7 @@ func NewClient(allowPrivate bool) *http.Client {
 		ResponseHeaderTimeout: 20 * time.Second,
 	}
 	return &http.Client{
-		Transport: transport,
+		Transport: localTransport{next: transport},
 		Timeout:   45 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
@@ -68,6 +71,45 @@ func NewClient(allowPrivate bool) *http.Client {
 			return nil
 		},
 	}
+}
+
+// A local route serves requests for one origin and path prefix from an
+// in-process handler, without the network (the sample feed: the server
+// would otherwise fetch its own public address, which is often unreachable
+// from inside and private anyway).
+type localRoute struct {
+	scheme, host, prefix string
+	handler              http.Handler
+}
+
+var local atomic.Pointer[localRoute]
+
+// ServeLocally makes every client from NewClient answer requests under
+// base (scheme, host and path prefix) with h. Pass a nil h to stop.
+func ServeLocally(base *url.URL, h http.Handler) {
+	if h == nil {
+		local.Store(nil)
+		return
+	}
+	prefix := base.Path
+	if !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	local.Store(&localRoute{scheme: base.Scheme, host: base.Host, prefix: prefix, handler: h})
+}
+
+type localTransport struct{ next http.RoundTripper }
+
+func (t localTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	r := local.Load()
+	if r == nil || req.URL.Scheme != r.scheme || !strings.EqualFold(req.URL.Host, r.host) || !strings.HasPrefix(req.URL.Path, r.prefix) {
+		return t.next.RoundTrip(req)
+	}
+	rec := httptest.NewRecorder()
+	r.handler.ServeHTTP(rec, req)
+	resp := rec.Result()
+	resp.Request = req
+	return resp, nil
 }
 
 // SimplifyError strips the URL wrapper from client errors, so messages

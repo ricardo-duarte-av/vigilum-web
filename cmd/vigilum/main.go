@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -24,6 +25,8 @@ import (
 	"github.com/ricardo-duarte-av/vigilum-web/internal/live"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/mail"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/push"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/safehttp"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/sample"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/version"
@@ -168,6 +171,19 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 	}
 	go notifier.Run(ctx)
 
+	var sampleFeed http.Handler
+	if cfg.Fetcher.SampleFeed {
+		sf := sample.New(cfg.Server.PublicURL, time.Now())
+		sampleFeed = sf.Handler()
+		// The fetcher and image proxy get it without the network.
+		base, err := url.Parse(sf.URL())
+		if err != nil {
+			return err
+		}
+		safehttp.ServeLocally(base, sampleFeed)
+		log.Info().Str("url", sf.URL()).Msg("Sample feed on: subscribe to this address to test the readers")
+	}
+
 	hub := live.NewHub()
 	fetch := fetcher.New(st, cfg, notifier, log)
 	fetch.SetPrefetcher(images)
@@ -178,7 +194,7 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,
-		Handler:           web.New(cfg, web.Deps{DB: st, Accounts: accounts, Feeds: feeds, Apps: apps, Images: images, Push: notifier, Live: hub}, log),
+		Handler:           web.New(cfg, web.Deps{DB: st, Accounts: accounts, Feeds: feeds, Apps: apps, Images: images, Push: notifier, Live: hub, Sample: sampleFeed}, log),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

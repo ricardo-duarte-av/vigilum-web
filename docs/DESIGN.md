@@ -128,6 +128,11 @@ holding their state.
 - Requests to private, loopback, link-local and CGNAT addresses are refused
   after DNS resolution (covers redirects and DNS rebinding), unless
   `fetcher.allow_private` is set.
+- The sample feed (`fetcher.sample_feed`, package `internal/sample`) is
+  served by the server itself, with generated images and audio. Requests
+  for it from the fetcher and image proxy are answered in-process by the
+  guarded client (`safehttp.ServeLocally`), so it needs no network and
+  no `allow_private`; any other address still goes through the checks.
 - A new feed is fetched right away for its first subscriber; others get the
   latest 50 existing items as unread. Unsubscribing keeps starred entries.
 - WebSub can be added later.

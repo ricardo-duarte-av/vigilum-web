@@ -99,6 +99,9 @@ type FetcherConfig struct {
 	// link-local addresses (e.g. a LAN service). Off by default, so users
 	// cannot make the server probe its own network.
 	AllowPrivate bool `yaml:"allow_private"`
+	// SampleFeed serves a feed of test articles at <public_url>/sample/,
+	// covering everything the readers render; made afresh on every start.
+	SampleFeed bool `yaml:"sample_feed"`
 }
 
 // PushConfig controls UnifiedPush delivery (FCM is configured under fcm).
@@ -290,6 +293,7 @@ func applyEnv(cfg *Config, lookup lookupFunc) error {
 		dur("VIGILUM_FETCH_INTERVAL", &cfg.Fetcher.Interval),
 		num("VIGILUM_FETCH_WORKERS", &cfg.Fetcher.Workers),
 		boolean("VIGILUM_FETCH_ALLOW_PRIVATE", &cfg.Fetcher.AllowPrivate),
+		boolean("VIGILUM_SAMPLE_FEED", &cfg.Fetcher.SampleFeed),
 		str("VIGILUM_IMAGE_CACHE_DIR", &cfg.Images.CacheDir),
 		num("VIGILUM_IMAGE_CACHE_DAYS", &cfg.Images.CacheDays),
 		boolean("VIGILUM_PUSH_ALLOW_PRIVATE", &cfg.Push.AllowPrivate),
