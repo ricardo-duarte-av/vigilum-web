@@ -1,0 +1,307 @@
+package views
+
+import (
+	"strconv"
+
+	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
+)
+
+// Scope is what the reader shows: all, starred, one feed or one folder.
+type Scope struct {
+	Kind  string // all, starred, feed, folder
+	ID    int64
+	Title string
+}
+
+type ReaderData struct {
+	Overview *service.Overview
+	Scope    Scope
+	ShowAll  bool   // include read entries
+	View     string // list or cards
+	Entries  []*store.Entry
+	More     string // URL of the next page, empty at the end
+	UpTo     int64  // newest fetched_at shown, for "mark all read"
+	Now      int64
+}
+
+templ Reader(s Shell, d ReaderData) {
+	@Page(s) {
+		<div class="reader">
+			@Sidebar(d)
+			<section class="feed-pane">
+				<header class="pane-head">
+					<h1>{ d.Scope.Title }</h1>
+					<div class="toolbar">
+						<nav class="segmented" aria-label="Filter">
+							<a href={ templ.SafeURL(readerURL(d.Scope, false, "")) } class={ templ.KV("on", !d.ShowAll) }>Unread</a>
+							<a href={ templ.SafeURL(readerURL(d.Scope, true, "")) } class={ templ.KV("on", d.ShowAll) }>All</a>
+						</nav>
+						<nav class="segmented" aria-label="Layout">
+							<a href={ templ.SafeURL(readerURL(d.Scope, d.ShowAll, "list")) } class={ templ.KV("on", d.View == "list") }>List</a>
+							<a href={ templ.SafeURL(readerURL(d.Scope, d.ShowAll, "cards")) } class={ templ.KV("on", d.View == "cards") }>Cards</a>
+						</nav>
+						if d.Scope.Kind != "starred" && len(d.Entries) > 0 {
+							<form method="post" action="/entries/mark-all-read" class="inline">
+								<input type="hidden" name="scope" value={ d.Scope.Kind }/>
+								<input type="hidden" name="id" value={ strconv.FormatInt(d.Scope.ID, 10) }/>
+								<input type="hidden" name="up_to" value={ strconv.FormatInt(d.UpTo, 10) }/>
+								<input type="hidden" name="back" value={ readerURL(d.Scope, d.ShowAll, "") }/>
+								<button type="submit" class="tonal small">Mark all as read</button>
+							</form>
+						}
+					</div>
+				</header>
+				if len(d.Entries) == 0 {
+					@emptyState(d)
+				} else if d.View == "cards" {
+					<div class="cards">
+						@CardItems(d.Entries, d.More, d.Now)
+					</div>
+				} else {
+					<ul class="entries">
+						@ListItems(d.Entries, d.More, d.Now)
+					</ul>
+				}
+			</section>
+		</div>
+	}
+}
+
+templ emptyState(d ReaderData) {
+	<div class="empty">
+		if d.Overview.Total == 0 {
+			<h2>No feeds yet</h2>
+			<p>Subscribe to a website or feed, or import an OPML file from another reader.</p>
+			<a class="button" href="/feeds">Add feeds</a>
+		} else if d.Scope.Kind == "starred" {
+			<p>Nothing starred yet. Use the star on any article to keep it here.</p>
+		} else if !d.ShowAll {
+			<h2>All caught up</h2>
+			<p>No unread articles here.</p>
+			<a class="button tonal" href={ templ.SafeURL(readerURL(d.Scope, true, "")) }>Show read articles</a>
+		} else {
+			<p>No articles yet. New feeds are fetched within a minute.</p>
+		}
+	</div>
+}
+
+templ Sidebar(d ReaderData) {
+	<aside class="sidebar">
+		<details open class="sidebar-box">
+			<summary>Feeds</summary>
+			<ul class="nav-list">
+				@navItem("/", "All articles", d.Overview.Counts.Unread, d.Scope.Kind == "all")
+				@navItem("/?starred=1&show=all", "Starred", d.Overview.Counts.Starred, d.Scope.Kind == "starred")
+			</ul>
+			for _, g := range d.Overview.Groups {
+				<details open class="folder">
+					<summary>
+						<a href={ templ.SafeURL("/?folder=" + strconv.FormatInt(g.Folder.ID, 10)) } class={ templ.KV("active", d.Scope.Kind == "folder" && d.Scope.ID == g.Folder.ID) }>{ g.Folder.Name }</a>
+						if g.Unread > 0 {
+							<span class="count">{ strconv.Itoa(g.Unread) }</span>
+						}
+					</summary>
+					<ul class="nav-list">
+						for _, sub := range g.Subscriptions {
+							@feedNavItem(sub, d.Scope)
+						}
+					</ul>
+				</details>
+			}
+			<ul class="nav-list">
+				for _, sub := range d.Overview.Unfiled {
+					@feedNavItem(sub, d.Scope)
+				}
+			</ul>
+			<a class="button tonal small manage" href="/feeds">Manage feeds</a>
+		</details>
+	</aside>
+}
+
+// FeedIcon shows a feed's site icon, or its initial when it has none.
+templ FeedIcon(icon, title string) {
+	if u := imageURL(ctx, icon, iconWidth); u != "" {
+		<img class="feed-icon" src={ u } alt="" width="16" height="16" loading="lazy" decoding="async"/>
+	} else {
+		<span class="feed-icon letter" aria-hidden="true">{ initial(title) }</span>
+	}
+}
+
+templ navItem(href, label string, count int, active bool) {
+	<li>
+		<a href={ templ.SafeURL(href) } class={ templ.KV("active", active) }>
+			<span>{ label }</span>
+			if count > 0 {
+				<span class="count">{ strconv.Itoa(count) }</span>
+			}
+		</a>
+	</li>
+}
+
+templ feedNavItem(sub *store.Subscription, scope Scope) {
+	<li>
+		<a href={ templ.SafeURL("/?feed=" + strconv.FormatInt(sub.FeedID, 10)) } class={ templ.KV("active", scope.Kind == "feed" && scope.ID == sub.FeedID), templ.KV("failing", sub.Feed.ErrorCount >= 3) }>
+			@FeedIcon(sub.Feed.IconURL, sub.DisplayTitle())
+			<span class="label">{ sub.DisplayTitle() }</span>
+			if sub.Unread > 0 {
+				<span class="count">{ strconv.Itoa(sub.Unread) }</span>
+			}
+		</a>
+	</li>
+}
+
+// ListItems renders list rows plus the "load more" row (used by htmx too).
+templ ListItems(entries []*store.Entry, more string, now int64) {
+	for _, e := range entries {
+		<li class={ "entry", templ.KV("read", e.Read()) } id={ "e" + strconv.FormatInt(e.ID, 10) }>
+			<a class="entry-main" href={ templ.SafeURL(itemURL(e.ID)) }>
+				<span class="entry-meta">
+					@FeedIcon(e.IconURL, e.FeedTitle)
+					{ e.FeedTitle } · <time datetime={ isoTime(e.PublishedAt) }>{ relTime(e.PublishedAt, now) }</time>
+				</span>
+				<span class="entry-title">{ e.Title }</span>
+				if e.Summary != "" {
+					<span class="entry-summary">{ e.Summary }</span>
+				}
+			</a>
+			if u := imageURL(ctx, e.ImageURL, 320); u != "" {
+				<img class="thumb" src={ u } alt="" loading="lazy" decoding="async"/>
+			}
+			<div class="entry-actions">
+				@StarButton(e.ID, e.Starred())
+				@ReadButton(e.ID, e.Read())
+			</div>
+		</li>
+	}
+	if more != "" {
+		<li class="more">
+			@moreButton(more)
+		</li>
+	}
+}
+
+// CardItems renders cards plus the "load more" tile.
+templ CardItems(entries []*store.Entry, more string, now int64) {
+	for _, e := range entries {
+		<article class={ "card-item", templ.KV("read", e.Read()) } id={ "e" + strconv.FormatInt(e.ID, 10) }>
+			<a class="card-link" href={ templ.SafeURL(itemURL(e.ID)) }>
+				if u := imageURL(ctx, e.ImageURL, 640); u != "" {
+					<img class="card-image" src={ u } srcset={ imageSrcset(ctx, e.ImageURL, 320, 640, 960) } sizes="(max-width: 40rem) 100vw, 22rem" alt="" loading="lazy" decoding="async"/>
+				} else if icon := imageURL(ctx, e.IconURL, 160); icon != "" {
+					<div class="card-image placeholder"><img src={ icon } alt="" loading="lazy" decoding="async"/></div>
+				} else {
+					<div class="card-image placeholder"><span>{ initial(e.FeedTitle) }</span></div>
+				}
+				<div class="card-body">
+					<span class="entry-meta">
+						@FeedIcon(e.IconURL, e.FeedTitle)
+						{ e.FeedTitle } · <time datetime={ isoTime(e.PublishedAt) }>{ relTime(e.PublishedAt, now) }</time>
+					</span>
+					<h2 class="card-title">{ e.Title }</h2>
+					if e.Summary != "" {
+						<p class="card-summary">{ e.Summary }</p>
+					}
+				</div>
+			</a>
+			<div class="entry-actions">
+				@StarButton(e.ID, e.Starred())
+				@ReadButton(e.ID, e.Read())
+			</div>
+		</article>
+	}
+	if more != "" {
+		<div class="more">
+			@moreButton(more)
+		</div>
+	}
+}
+
+templ moreButton(url string) {
+	<a class="button tonal" href={ templ.SafeURL(url) } hx-get={ url + "&partial=1" } hx-target="closest .more" hx-swap="outerHTML">Load more</a>
+}
+
+templ StarButton(id int64, starred bool) {
+	<form method="post" action={ templ.SafeURL(itemURL(id) + "/star") } class="inline"
+		hx-post={ itemURL(id) + "/star" } hx-swap="outerHTML">
+		<input type="hidden" name="value" value={ boolValue(!starred) }/>
+		<button type="submit" class={ "icon", templ.KV("on", starred) } title={ starLabel(starred) } aria-label={ starLabel(starred) } aria-pressed={ strconv.FormatBool(starred) }>
+			if starred {
+				★
+			} else {
+				☆
+			}
+		</button>
+	</form>
+}
+
+templ ReadButton(id int64, read bool) {
+	<form method="post" action={ templ.SafeURL(itemURL(id) + "/read") } class="inline"
+		hx-post={ itemURL(id) + "/read" } hx-swap="outerHTML">
+		<input type="hidden" name="value" value={ boolValue(!read) }/>
+		<button type="submit" class={ "icon", templ.KV("on", !read) } title={ readLabel(read) } aria-label={ readLabel(read) }>
+			if read {
+				○
+			} else {
+				●
+			}
+		</button>
+	</form>
+}
+
+templ Article(s Shell, d ReaderData, e *store.Entry, enclosures []store.Enclosure) {
+	@Page(s) {
+		<div class="reader">
+			@Sidebar(d)
+			<article class="article card">
+				<p class="entry-meta">
+					@FeedIcon(e.IconURL, e.FeedTitle)
+					<a href={ templ.SafeURL("/?feed=" + strconv.FormatInt(e.FeedID, 10)) }>{ e.FeedTitle }</a>
+					if e.Author != "" {
+						· { e.Author }
+					}
+					· <time datetime={ isoTime(e.PublishedAt) }>{ longTime(e.PublishedAt) }</time>
+				</p>
+				<h1>
+					if e.URL != "" {
+						<a href={ templ.URL(e.URL) } target="_blank" rel="noopener noreferrer">{ e.Title }</a>
+					} else {
+						{ e.Title }
+					}
+				</h1>
+				<div class="article-actions">
+					@StarButton(e.ID, e.Starred())
+					<form method="post" action={ templ.SafeURL(itemURL(e.ID) + "/read") } class="inline">
+						<input type="hidden" name="value" value="0"/>
+						<input type="hidden" name="back" value="/"/>
+						<button type="submit" class="text">Keep unread</button>
+					</form>
+					if e.URL != "" {
+						<a class="button tonal small" href={ templ.URL(e.URL) } target="_blank" rel="noopener noreferrer">Open original</a>
+					}
+				</div>
+				if u := imageURL(ctx, e.ImageURL, 1280); u != "" && !hasImage(e.Content) {
+					<img class="lead-image" src={ u } alt=""/>
+				}
+				<div class="content">
+					@templ.Raw(articleHTML(ctx, e.Content))
+					if e.Content == "" && e.Summary != "" {
+						<p>{ e.Summary }</p>
+					}
+				</div>
+				if len(enclosures) > 0 {
+					<section class="enclosures">
+						for _, enc := range enclosures {
+							if isAudio(enc.Type) {
+								<audio controls preload="none" src={ enc.URL }></audio>
+							} else if isVideo(enc.Type) {
+								<video controls preload="none" src={ enc.URL }></video>
+							}
+							<p><a href={ templ.URL(enc.URL) } target="_blank" rel="noopener noreferrer">{ enclosureLabel(enc) }</a></p>
+						}
+					</section>
+				}
+			</article>
+		</div>
+	}
+}

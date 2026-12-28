@@ -1,0 +1,158 @@
+package views
+
+import (
+	"strconv"
+
+	"github.com/ricardo-duarte-av/vigilum-web/internal/fetcher"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
+)
+
+type FeedsData struct {
+	Overview  *service.Overview
+	Folders   []*store.Folder
+	AddURL    string
+	AddFolder int64
+	AddError  string
+	Choices   []fetcher.Candidate
+	Now       int64
+}
+
+templ FeedsPage(s Shell, d FeedsData) {
+	@Page(s) {
+		<h1>Feeds</h1>
+		<section class="card">
+			<h2>Add a feed</h2>
+			<p class="hint">Paste a feed address, or just a website address: Vigilum finds its feed.</p>
+			@ErrorText(d.AddError)
+			if len(d.Choices) > 0 {
+				<div class="notice">
+					<p>This site has several feeds. Pick one:</p>
+					<ul class="rows">
+						for _, c := range d.Choices {
+							<li>
+								<span>
+									if c.Title != "" {
+										<strong>{ c.Title }</strong><br/>
+									}
+									<code>{ c.URL }</code>
+								</span>
+								<form method="post" action="/feeds/subscribe" class="inline">
+									<input type="hidden" name="url" value={ c.URL }/>
+									<input type="hidden" name="folder" value={ strconv.FormatInt(d.AddFolder, 10) }/>
+									<button type="submit" class="small">Subscribe</button>
+								</form>
+							</li>
+						}
+					</ul>
+				</div>
+			}
+			<form method="post" action="/feeds/subscribe" class="row">
+				<label class="grow">Address <input type="text" name="url" required value={ d.AddURL } placeholder="https://example.org" inputmode="url" autocomplete="off"/></label>
+				@folderSelect("folder", d.Folders, d.AddFolder)
+				<button type="submit">Subscribe</button>
+			</form>
+		</section>
+
+		<section class="card">
+			<h2>Subscriptions</h2>
+			if d.Overview.Total == 0 {
+				<p>No subscriptions yet.</p>
+			} else {
+				<ul class="subs">
+					for _, g := range d.Overview.Groups {
+						for _, sub := range g.Subscriptions {
+							@subRow(sub, d.Folders, d.Now)
+						}
+					}
+					for _, sub := range d.Overview.Unfiled {
+						@subRow(sub, d.Folders, d.Now)
+					}
+				</ul>
+			}
+		</section>
+
+		<section class="card">
+			<h2>Folders</h2>
+			<form method="post" action="/folders" class="row">
+				<label class="grow">New folder <input name="name" required maxlength="100"/></label>
+				<button type="submit">Create</button>
+			</form>
+			if len(d.Folders) > 0 {
+				<ul class="rows">
+					for _, f := range d.Folders {
+						<li>
+							<form method="post" action={ templ.SafeURL("/folders/" + strconv.FormatInt(f.ID, 10) + "/rename") } class="inline grow">
+								<input name="name" value={ f.Name } required maxlength="100" aria-label="Folder name"/>
+								<button type="submit" class="text">Rename</button>
+							</form>
+							<details class="confirm">
+								<summary class="danger">Delete…</summary>
+								<form method="post" action={ templ.SafeURL("/folders/" + strconv.FormatInt(f.ID, 10) + "/delete") }>
+									<p>Delete the folder “{ f.Name }”? Its feeds stay subscribed, without a folder.</p>
+									<button type="submit" class="danger-filled">Delete</button>
+								</form>
+							</details>
+						</li>
+					}
+				</ul>
+			}
+		</section>
+
+		<section class="card">
+			<h2>Import and export</h2>
+			<p class="hint">OPML is the format other feed readers use to move subscriptions. Top-level outlines become folders.</p>
+			<form method="post" action="/feeds/import" enctype="multipart/form-data" class="row">
+				<label class="grow">OPML file <input type="file" name="opml" accept=".opml,.xml,text/xml,application/xml" required/></label>
+				<button type="submit">Import</button>
+			</form>
+			<p><a class="button tonal" href="/feeds/export.opml" download>Export OPML</a></p>
+		</section>
+	}
+}
+
+templ folderSelect(name string, folders []*store.Folder, selected int64) {
+	<label>
+		Folder
+		<select name={ name }>
+			<option value="0" selected?={ selected == 0 }>No folder</option>
+			for _, f := range folders {
+				<option value={ strconv.FormatInt(f.ID, 10) } selected?={ f.ID == selected }>{ f.Name }</option>
+			}
+		</select>
+	</label>
+}
+
+templ subRow(sub *store.Subscription, folders []*store.Folder, now int64) {
+	<li class="sub">
+		<div class="sub-head">
+			<div>
+				@FeedIcon(sub.Feed.IconURL, sub.DisplayTitle())
+				<a href={ templ.SafeURL("/?feed=" + strconv.FormatInt(sub.FeedID, 10)) }><strong>{ sub.DisplayTitle() }</strong></a>
+				<br/><code class="hint">{ sub.Feed.URL }</code>
+			</div>
+			<span class={ "chip", templ.KV("danger", sub.Feed.ErrorCount > 0) } title={ sub.Feed.LastError }>{ feedStatus(sub.Feed, now) }</span>
+		</div>
+		if sub.Feed.LastError != "" {
+			<p class="hint error-text">Last error: { sub.Feed.LastError }</p>
+		}
+		<form method="post" action={ templ.SafeURL(subURL(sub.ID)) } class="row">
+			<label class="grow">Title <input name="title" value={ sub.Title } placeholder={ sub.Feed.Title } maxlength="200"/></label>
+			@folderSelect("folder", folders, sub.FolderID)
+			<label class="check"><input type="checkbox" name="push" value="1" checked?={ sub.PushEnabled }/> Notify</label>
+			<button type="submit" class="tonal small">Save</button>
+		</form>
+		<div class="actions">
+			<form method="post" action={ templ.SafeURL(subURL(sub.ID) + "/refresh") } class="inline">
+				<button type="submit" class="text">Refresh now</button>
+			</form>
+			<details class="confirm">
+				<summary class="danger">Unsubscribe…</summary>
+				<form method="post" action={ templ.SafeURL(subURL(sub.ID) + "/delete") }>
+					<p>Unsubscribe from “{ sub.DisplayTitle() }”? Starred articles are kept.</p>
+					<button type="submit" class="danger-filled">Unsubscribe</button>
+				</form>
+			</details>
+		</div>
+	</li>
+}

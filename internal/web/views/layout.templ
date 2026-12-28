@@ -18,7 +18,10 @@ templ Page(s Shell) {
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<meta name="color-scheme" content="light dark"/>
 			<title>{ s.Title } · Vigilum</title>
+			<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false}'/>
 			<link rel="stylesheet" href="/static/style.css"/>
+			<script src="/static/htmx-2.0.11.min.js" defer></script>
+			<script src="/static/app.js" defer></script>
 		</head>
 		<body>
 			<header class="topbar">
@@ -26,6 +29,7 @@ templ Page(s Shell) {
 				if s.User != nil {
 					<nav>
 						<a href="/">Reader</a>
+						<a href="/feeds">Feeds</a>
 						<a href="/account">Account</a>
 						if s.User.IsAdmin {
 							<a href="/admin/users">Admin</a>
@@ -71,11 +75,3 @@ templ Message(s Shell, heading, body, linkHref, linkText string) {
 	}
 }
 
-templ Home(s Shell) {
-	@Page(s) {
-		<section class="card">
-			<h1>Welcome, { s.User.Name() }</h1>
-			<p>Your feeds will appear here. Subscriptions and the list and card views come in the next milestone.</p>
-		</section>
-	}
-}

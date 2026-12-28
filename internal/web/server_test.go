@@ -11,11 +11,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/dbutil"
 
 	"github.com/ricardo-duarte-av/vigilum-web/internal/config"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/fetcher"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/imageproxy"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/mail"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
@@ -31,6 +34,8 @@ type testEnv struct {
 	srv      *httptest.Server
 	store    *store.Store
 	accounts *service.Accounts
+	feeds    *service.Feeds
+	images   *imageproxy.Proxy
 }
 
 // newEnv starts Vigilum on a fresh SQLite database. idp may be nil.
@@ -61,7 +66,13 @@ func newEnv(t *testing.T, idp *fakeIDP, mutate ...func(*config.Config)) *testEnv
 		m(&cfg)
 	}
 	env.accounts = service.NewAccounts(st, mail.Disabled{}, cfg, zerolog.Nop())
-	handler = New(cfg, st, env.accounts, zerolog.Nop())
+	cfg.Fetcher.AllowPrivate = true // test feeds are served from localhost
+	env.feeds = service.NewFeeds(st, fetcher.New(st, cfg, nil, zerolog.Nop()), zerolog.Nop())
+	env.images, err = imageproxy.New([]byte("test-key-test-key-test-key-12345"), t.TempDir(), time.Hour, true, "Vigilum/test", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler = New(cfg, st, env.accounts, env.feeds, env.images, zerolog.Nop())
 	return env
 }
 
@@ -144,7 +155,7 @@ func TestHealthAndReady(t *testing.T) {
 		t.Errorf("well-known: %s", body)
 	}
 
-	down := New(config.Default(), fakePinger{err: errors.New("down")}, env.accounts, zerolog.Nop())
+	down := New(config.Default(), fakePinger{err: errors.New("down")}, env.accounts, env.feeds, nil, zerolog.Nop())
 	rec := httptest.NewRecorder()
 	down.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", "/readyz", nil))
 	if rec.Code != http.StatusServiceUnavailable {

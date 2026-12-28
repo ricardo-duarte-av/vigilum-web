@@ -33,6 +33,7 @@ type Config struct {
 	Admin        AdminConfig      `yaml:"admin"`
 	FCM          FCMConfig        `yaml:"fcm"`
 	Fetcher      FetcherConfig    `yaml:"fetcher"`
+	Images       ImagesConfig     `yaml:"images"`
 }
 
 type ServerConfig struct {
@@ -93,6 +94,20 @@ func (f FCMConfig) Enabled() bool { return f.ServiceAccountFile != "" }
 type FetcherConfig struct {
 	Interval time.Duration `yaml:"interval"`
 	Workers  int           `yaml:"workers"`
+	// AllowPrivate lets users subscribe to feeds on private, loopback and
+	// link-local addresses (e.g. a LAN service). Off by default, so users
+	// cannot make the server probe its own network.
+	AllowPrivate bool `yaml:"allow_private"`
+}
+
+// ImagesConfig controls the image proxy, which serves article images and
+// feed icons through Vigilum.
+type ImagesConfig struct {
+	// CacheDir holds downloaded images and thumbnails. Relative paths are
+	// relative to the working directory (/data in the Docker image).
+	CacheDir string `yaml:"cache_dir"`
+	// CacheDays removes cached images not used for this many days.
+	CacheDays int `yaml:"cache_days"`
 }
 
 // Default returns the built-in defaults.
@@ -110,6 +125,7 @@ func Default() Config {
 		OIDC:         OIDCConfig{ButtonLabel: "Sign in with SSO", AutoRegister: true},
 		SMTP:         SMTPConfig{Port: 587, Security: "starttls"},
 		Fetcher:      FetcherConfig{Interval: 30 * time.Minute, Workers: 8},
+		Images:       ImagesConfig{CacheDir: "cache/images", CacheDays: 30},
 	}
 }
 
@@ -178,6 +194,12 @@ func (c Config) Validate() error {
 	}
 	if c.Fetcher.Workers < 1 {
 		errs = append(errs, errors.New("fetcher.workers must be at least 1"))
+	}
+	if c.Images.CacheDir == "" {
+		errs = append(errs, errors.New("images.cache_dir must be set"))
+	}
+	if c.Images.CacheDays < 1 {
+		errs = append(errs, errors.New("images.cache_days must be at least 1"))
 	}
 	return errors.Join(errs...)
 }
@@ -258,6 +280,9 @@ func applyEnv(cfg *Config, lookup lookupFunc) error {
 		str("VIGILUM_FCM_SERVICE_ACCOUNT_FILE", &cfg.FCM.ServiceAccountFile),
 		dur("VIGILUM_FETCH_INTERVAL", &cfg.Fetcher.Interval),
 		num("VIGILUM_FETCH_WORKERS", &cfg.Fetcher.Workers),
+		boolean("VIGILUM_FETCH_ALLOW_PRIVATE", &cfg.Fetcher.AllowPrivate),
+		str("VIGILUM_IMAGE_CACHE_DIR", &cfg.Images.CacheDir),
+		num("VIGILUM_IMAGE_CACHE_DAYS", &cfg.Images.CacheDays),
 	}
 	if registration != "" {
 		cfg.Registration = RegistrationMode(strings.ToLower(registration))

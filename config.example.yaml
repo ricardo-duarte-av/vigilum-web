@@ -54,3 +54,11 @@ fcm:
 fetcher:
   interval: 30m
   workers: 8
+  # Allow feeds on private/LAN/loopback addresses.
+  allow_private: false
+
+# Article images and site icons are served through Vigilum and cached here.
+images:
+  cache_dir: cache/images
+  # Delete cached images unused for this many days.
+  cache_days: 30

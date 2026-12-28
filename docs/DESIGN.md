@@ -124,6 +124,11 @@ holding their state.
 - Feed discovery: if the user gives a web page, look for
   `<link rel="alternate">` feeds.
 - Relative URLs in content are resolved against the item/feed URL.
+- Requests to private, loopback, link-local and CGNAT addresses are refused
+  after DNS resolution (covers redirects and DNS rebinding), unless
+  `fetcher.allow_private` is set.
+- A new feed is fetched right away for its first subscriber; others get the
+  latest 50 existing items as unread. Unsubscribing keeps starred entries.
 - WebSub can be added later.
 
 ## 6. HTML sanitizing
@@ -139,7 +144,34 @@ Feed content is untrusted. Policy based on bluemonday's UGC policy, extended:
 - Images get `loading="lazy"`.
 - Later: optional image proxy (privacy, mixed content).
 
-The web pages also send a strict `Content-Security-Policy`.
+The web pages also send a strict `Content-Security-Policy`. Reader and
+article pages relax it only for `media-src` (any http/https origin) and
+`frame-src` (the embed allow-list); images stay `'self'` because they go
+through the image proxy, and scripts stay same-origin (htmx 2 is vendored
+and served by Vigilum).
+
+### Image proxy
+
+- `/img/<sig>/<base64url(url)>?w=<width>`; `sig` is a truncated HMAC-SHA256
+  of the URL with a key generated on first start and kept in `settings`.
+  No session is needed, so the Android app and notification images can use
+  the same URLs (with FCM, the app loads them from Vigilum, never from the
+  publishing site).
+- Stored items keep the original URLs; rewriting happens when rendering
+  (templates and article HTML), so the key or proxy can change freely.
+- Fetches use the same private-address-blocking client as the fetcher,
+  20 MB and 40 Mpx limits, failures remembered for an hour.
+- Thumbnail widths: 64, 160, 320, 640, 960, 1280. JPEG/PNG/GIF/WebP are
+  resized (JPEG output, PNG when transparent); SVG/AVIF/ICO are passed
+  through. Every response carries a sandboxing CSP and `nosniff`.
+- Disk cache keyed by URL hash; files unused for `images.cache_days`
+  are removed hourly.
+
+### Site icons
+
+After a fetch (including 304), at most weekly per feed: the site's page is
+read for `<link rel="…icon">` (apple-touch-icon, then larger raster, SVG
+last for Android), then `/favicon.ico`, then the feed's own image.
 
 ## 7. Authentication
 
@@ -301,7 +333,7 @@ planned yet.
 2. **Accounts** *(done)* — local registration/login, registration modes, admin
    bootstrap, sessions/CSRF, email verification and password reset, OIDC with
    Authentik.
-3. **Feeds** — subscribe with discovery, fetcher, sanitizing, list and card
+3. **Feeds** *(done)* — subscribe with discovery, fetcher, sanitizing, list and card
    views, read/unread/star, folders, OPML import/export.
 4. **API + push** — OAuth server for Android, `/api/v1`, OpenAPI spec, sync,
    FCM and UnifiedPush, admin alert emails.

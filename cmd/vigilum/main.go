@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +18,8 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/ricardo-duarte-av/vigilum-web/internal/config"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/fetcher"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/imageproxy"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/mail"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
@@ -109,9 +113,26 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 	}
 	go accounts.RunCleanup(ctx)
 
+	// Push notifications arrive in the next milestone; until then new
+	// entries are only shown in the reader.
+	fetch := fetcher.New(st, cfg, nil, log)
+	go fetch.Run(ctx)
+	feeds := service.NewFeeds(st, fetch, log)
+
+	key, err := imageProxyKey(ctx, st)
+	if err != nil {
+		return err
+	}
+	images, err := imageproxy.New(key, cfg.Images.CacheDir, time.Duration(cfg.Images.CacheDays)*24*time.Hour,
+		cfg.Fetcher.AllowPrivate, fetcher.UserAgent(cfg), log)
+	if err != nil {
+		return err
+	}
+	go images.Janitor(ctx)
+
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,
-		Handler:           web.New(cfg, st, accounts, log),
+		Handler:           web.New(cfg, st, accounts, feeds, images, log),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
@@ -154,4 +175,24 @@ func newLogger(cfg config.LoggingConfig) (zerolog.Logger, error) {
 		return zerolog.Logger{}, fmt.Errorf("logging.format must be json or pretty, got %q", cfg.Format)
 	}
 	return log.Level(level).With().Timestamp().Logger(), nil
+}
+
+// imageProxyKey returns the key that signs image proxy URLs, creating it on
+// first start. It lives in the database so URLs stay valid across restarts
+// and replicas.
+func imageProxyKey(ctx context.Context, st *store.Store) ([]byte, error) {
+	const name = "image_proxy_key"
+	if v, ok, err := st.GetSetting(ctx, name); err != nil {
+		return nil, err
+	} else if ok {
+		return hex.DecodeString(v)
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	if err := st.SetSetting(ctx, name, hex.EncodeToString(key)); err != nil {
+		return nil, err
+	}
+	return key, nil
 }

@@ -211,6 +211,9 @@ func (s *Server) exchange(ctx context.Context, code string, flow *oidcFlow) (ser
 	if !ok {
 		return service.SSOClaims{}, errors.New("no id_token in token response")
 	}
+	if hint := idTokenHint(rawID); hint != "" {
+		return service.SSOClaims{}, errors.New(hint)
+	}
 	idt, err := verifier.Verify(ctx, rawID)
 	if err != nil {
 		return service.SSOClaims{}, fmt.Errorf("verifying id_token: %w", err)
@@ -246,6 +249,31 @@ func (s *Server) exchange(ctx context.Context, code string, flow *oidcFlow) (ser
 		EmailVerified: c.EmailVerified != nil && *c.EmailVerified,
 		Name:          name,
 	}, nil
+}
+
+// idTokenHint explains ID tokens Vigilum cannot use because of how the
+// provider is configured. It returns "" for a normal signed token.
+func idTokenHint(raw string) string {
+	switch strings.Count(raw, ".") {
+	case 2:
+	case 4:
+		return "the provider sent an encrypted id_token (JWE), which Vigilum does not support: " +
+			"remove the encryption key from the OIDC provider (in Authentik: provider → Advanced protocol settings → Encryption Key)"
+	default:
+		return "the provider sent an id_token that is not a JWT"
+	}
+	header, err := base64.RawURLEncoding.DecodeString(raw[:strings.Index(raw, ".")])
+	if err != nil {
+		return ""
+	}
+	var h struct {
+		Alg string `json:"alg"`
+	}
+	if json.Unmarshal(header, &h) == nil && strings.HasPrefix(h.Alg, "HS") {
+		return "the provider signed the id_token with " + h.Alg + " (a shared secret); configure an asymmetric signing key " +
+			"(in Authentik: provider → Signing Key, e.g. the self-signed certificate) so it uses RS256 or ES256"
+	}
+	return ""
 }
 
 // --- Confirming a link to an existing account ---

@@ -92,7 +92,9 @@ or deleted.
 
 1. In Authentik, create an **OAuth2/OpenID Provider**: client type
    *Confidential*, redirect URI `https://<your vigilum>/auth/oidc/callback`
-   (strict), scopes `openid`, `email`, `profile`.
+   (strict), scopes `openid`, `email`, `profile`. Set a **Signing Key**
+   (e.g. the self-signed certificate) and leave **Encryption Key** empty:
+   Vigilum needs signed (RS256/ES256), unencrypted ID tokens.
 2. Create an **Application** using that provider, and bind the users or
    groups who may use Vigilum.
 3. Set in `.env`:
@@ -105,6 +107,30 @@ or deleted.
    ```
 
 4. `docker compose up -d` to apply.
+
+## Reading
+
+- **Add feeds** under *Feeds*: paste a feed address or just a website address
+  (Vigilum finds the site's feed), optionally into a folder. OPML import and
+  export move subscriptions to and from other readers.
+- **Reader**: all articles, starred, per folder or per feed; unread or all;
+  **list** or **card** layout (remembered per browser). Opening an article
+  marks it read; star, keep unread and *mark all as read* are one click.
+- **Fetching** is shared: each feed is downloaded once however many users
+  follow it, every 30 minutes by default (`VIGILUM_FETCH_INTERVAL`), with
+  conditional requests, backoff on errors and `Retry-After` respected.
+- **Content** is cleaned before display but keeps images, video, audio and
+  YouTube/Vimeo embeds.
+- **Images go through Vigilum.** Article images, thumbnails and site icons
+  are downloaded by the server and served from `/img/…`, so readers never
+  contact the publishing sites (no tracking, no mixed content). Thumbnails
+  are resized on the server; everything is cached in `/data/cache/images`
+  and removed after 30 days unused (`VIGILUM_IMAGE_CACHE_DAYS`). Proxy URLs
+  are signed, so the server is not an open proxy. Audio and video still
+  stream from their sites.
+- **Site icons** are looked up from each site's page about once a week.
+- Feeds on private network addresses are refused unless
+  `VIGILUM_FETCH_ALLOW_PRIVATE=true`.
 
 ## Configuration
 

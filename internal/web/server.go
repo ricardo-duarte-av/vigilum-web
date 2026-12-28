@@ -35,6 +35,8 @@ type Server struct {
 	cfg      config.Config
 	db       Pinger
 	accounts *service.Accounts
+	feeds    *service.Feeds
+	images   ImageProxy
 	oidc     *oidcClient
 	log      zerolog.Logger
 	handler  http.Handler
@@ -42,19 +44,30 @@ type Server struct {
 
 	authFailures *limiter // failed sign-in / setup attempts
 	mailRequests *limiter // password-reset and similar email requests
-	links        *pendingLinks
+	// subscribeLimit caps subscribe attempts, which make the server fetch URLs.
+	subscribeLimit *limiter
+	links          *pendingLinks
 }
 
-func New(cfg config.Config, db Pinger, accounts *service.Accounts, log zerolog.Logger) *Server {
+// ImageProxy serves third-party images (see package imageproxy).
+type ImageProxy interface {
+	http.Handler
+	URL(raw string, width int) string
+}
+
+func New(cfg config.Config, db Pinger, accounts *service.Accounts, feeds *service.Feeds, images ImageProxy, log zerolog.Logger) *Server {
 	s := &Server{
-		cfg:          cfg,
-		db:           db,
-		accounts:     accounts,
-		log:          log.With().Str("component", "web").Logger(),
-		secure:       strings.HasPrefix(cfg.Server.PublicURL, "https://"),
-		authFailures: newLimiter(10, 15*time.Minute),
-		mailRequests: newLimiter(5, time.Hour),
-		links:        newPendingLinks(),
+		images:         images,
+		cfg:            cfg,
+		db:             db,
+		accounts:       accounts,
+		feeds:          feeds,
+		subscribeLimit: newLimiter(30, 10*time.Minute),
+		log:            log.With().Str("component", "web").Logger(),
+		secure:         strings.HasPrefix(cfg.Server.PublicURL, "https://"),
+		authFailures:   newLimiter(10, 15*time.Minute),
+		mailRequests:   newLimiter(5, time.Hour),
+		links:          newPendingLinks(),
 	}
 	if cfg.OIDC.Enabled() {
 		s.oidc = newOIDCClient(cfg)
@@ -74,6 +87,11 @@ func New(cfg config.Config, db Pinger, accounts *service.Accounts, log zerolog.L
 func (s *Server) routes(mux *http.ServeMux) {
 	static, _ := fs.Sub(staticFiles, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheFor(time.Hour, http.FileServerFS(static))))
+	if s.images != nil {
+		// Signed URLs, so no session is needed (the Android app and
+		// notifications can load them as well).
+		mux.Handle("GET /img/", s.images)
+	}
 
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /readyz", s.handleReadyz)
@@ -97,7 +115,21 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/oidc/confirm-link", s.handleConfirmLinkForm)
 	mux.HandleFunc("POST /auth/oidc/confirm-link", s.handleConfirmLink)
 
-	mux.HandleFunc("GET /{$}", s.requireUser(s.handleHome))
+	mux.HandleFunc("GET /{$}", s.requireUser(s.handleReader))
+	mux.HandleFunc("GET /items/{id}", s.requireUser(s.handleItem))
+	mux.HandleFunc("POST /items/{id}/{action}", s.requireUser(s.handleItemToggle))
+	mux.HandleFunc("POST /entries/mark-all-read", s.requireUser(s.handleMarkAllRead))
+	mux.HandleFunc("GET /feeds", s.requireUser(s.handleFeeds))
+	mux.HandleFunc("POST /feeds/subscribe", s.requireUser(s.handleSubscribe))
+	mux.HandleFunc("POST /feeds/import", s.requireUser(s.handleImportOPML))
+	mux.HandleFunc("GET /feeds/export.opml", s.requireUser(s.handleExportOPML))
+	mux.HandleFunc("POST /subscriptions/{id}", s.requireUser(func(w http.ResponseWriter, r *http.Request) {
+		r.SetPathValue("action", "update")
+		s.handleSubscriptionAction(w, r)
+	}))
+	mux.HandleFunc("POST /subscriptions/{id}/{action}", s.requireUser(s.handleSubscriptionAction))
+	mux.HandleFunc("POST /folders", s.requireUser(s.handleCreateFolder))
+	mux.HandleFunc("POST /folders/{id}/{action}", s.requireUser(s.handleFolderAction))
 	mux.HandleFunc("GET /account", s.requireUser(s.handleAccount))
 	mux.HandleFunc("POST /account/profile", s.requireUser(s.handleProfile))
 	mux.HandleFunc("POST /account/password", s.requireUser(s.handlePassword))
@@ -179,10 +211,6 @@ func (s *Server) handleWellKnown(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, doc)
 }
 
-func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, http.StatusOK, views.Home(s.shell(w, r, "Reader")))
-}
-
 // --- Rendering helpers ---
 
 func (s *Server) shell(w http.ResponseWriter, r *http.Request, title string) views.Shell {
@@ -195,7 +223,11 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, c te
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if err := c.Render(r.Context(), w); err != nil {
+	ctx := r.Context()
+	if s.images != nil {
+		ctx = views.WithImages(ctx, s.images)
+	}
+	if err := c.Render(ctx, w); err != nil {
 		s.log.Error().Err(err).Str("path", r.URL.Path).Msg("Rendering page failed")
 	}
 }
