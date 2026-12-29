@@ -44,6 +44,15 @@ type Notifier interface {
 	NewEntries(ctx context.Context, perUser map[int64][]int64)
 }
 
+// Notifiers tells each of its notifiers (push, the Matrix bot).
+type Notifiers []Notifier
+
+func (ns Notifiers) NewEntries(ctx context.Context, perUser map[int64][]int64) {
+	for _, n := range ns {
+		n.NewEntries(ctx, perUser)
+	}
+}
+
 type Fetcher struct {
 	store    *store.Store
 	client   *http.Client

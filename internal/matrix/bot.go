@@ -52,6 +52,15 @@ type Bot struct {
 	// the join to come back in sync, with the room's state (encryption).
 	greetMu sync.Mutex
 	toGreet map[id.RoomID]bool
+
+	// Images, when set, adds thumbnails to posted articles.
+	Images Images
+	// Window batches a user's new articles before posting them.
+	Window time.Duration
+
+	deliverMu sync.Mutex
+	pending   map[int64]map[int64]bool
+	ctx       atomic.Pointer[context.Context]
 }
 
 // New prepares the bot; nothing touches the network until Run.
@@ -59,6 +68,7 @@ func New(cfg config.MatrixConfig, publicURL string, st *store.Store, pickleKey [
 	return &Bot{
 		cfg: cfg, publicURL: publicURL, st: st, pickleKey: pickleKey, log: log,
 		toGreet: map[id.RoomID]bool{}, logins: loginLimiter{last: map[id.UserID]time.Time{}},
+		Window: defaultWindow, pending: map[int64]map[int64]bool{},
 	}
 }
 
@@ -68,8 +78,17 @@ func (b *Bot) UserID() id.UserID { return id.UserID(b.cfg.UserID) }
 // Ready reports whether the bot is logged in and syncing.
 func (b *Bot) Ready() bool { return b.ready.Load() }
 
+// runCtx is the context Run was given (nil before Run).
+func (b *Bot) runCtx() context.Context {
+	if p := b.ctx.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
 // Run logs in, sets up encryption and syncs until ctx ends.
 func (b *Bot) Run(ctx context.Context) {
+	b.ctx.Store(&ctx)
 	delay := 30 * time.Second
 	for {
 		err := b.start(ctx)

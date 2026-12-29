@@ -524,6 +524,22 @@ func (p *Proxy) CachedURL(raw string, width int) (string, bool) {
 	return "", false
 }
 
+// Image returns an image resized to about width (0: original), fetching it
+// through the proxy's cache. Non-http(s) URLs fail.
+func (p *Proxy) Image(ctx context.Context, raw string, width int) ([]byte, string, error) {
+	if p.URL(raw, width) == "" {
+		return nil, "", errors.New("not an http(s) image URL")
+	}
+	if p.recentlyFailed(raw) {
+		return nil, "", errors.New("image recently failed")
+	}
+	data, ct, err := p.get(ctx, raw, snapWidth(width))
+	if err != nil {
+		p.markFailed(raw)
+	}
+	return data, ct, err
+}
+
 // IsProxied reports whether a URL already points at the proxy.
 func IsProxied(u string) bool { return strings.HasPrefix(u, PathPrefix) }
 

@@ -148,7 +148,7 @@ func (b *Bot) makeRSSRoom(ctx context.Context, room id.RoomID, userID int64, own
 // announceRoom tells a new RSS room it is one, warns when others will see
 // the articles, and checks the bot may publish its commands.
 func (b *Bot) announceRoom(ctx context.Context, room id.RoomID, owner id.UserID) {
-	msg := "✅ **Linked.** This room now gets your new Vigilum articles. Send `!help` to see what you can do here."
+	msg := "✅ **Linked.** This room now gets your new Vigilum articles, from the feeds you have notifications on: one message each, or a digest when many arrive at once. Send `!help` to see what you can do here."
 	if members, err := b.cli.JoinedMembers(ctx, room); err == nil && len(members.Joined) > 2 {
 		msg += fmt.Sprintf("\n\n👀 Heads-up: everyone in this room (%d people besides me) will see your articles.", len(members.Joined)-1)
 	}

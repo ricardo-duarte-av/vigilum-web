@@ -90,12 +90,46 @@ func TestMatrixLinksAndRooms(t *testing.T) {
 			if links, _ := s.MatrixLinks(ctx, bob.ID); len(links) != 1 || links[0] != "@a:x" {
 				t.Fatalf("links: %v", links)
 			}
+
+			// Posts: a message maps to its item, only in its own room.
+			feed, _, err := s.GetOrCreateFeed(ctx, "https://example.org/feed")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.StoreItems(ctx, feed.ID, []*Item{{GUID: "g1", Title: "One", PublishedAt: now, FetchedAt: now, ContentHash: []byte("c")}}); err != nil {
+				t.Fatal(err)
+			}
+			item, err := s.itemByGUID(ctx, feed.ID, "g1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.AddMatrixPost(ctx, "!r:x", "$e1", item); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.AddMatrixPost(ctx, "!r:x", "$e1", item); err != nil {
+				t.Fatalf("recording twice: %v", err)
+			}
+			if got, err := s.MatrixPostItem(ctx, "!r:x", "$e1"); err != nil || got != item {
+				t.Fatalf("post item: %d %v", got, err)
+			}
+			if _, err := s.MatrixPostItem(ctx, "!other:x", "$e1"); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("post in another room: %v", err)
+			}
 			if err := s.UnlinkMatrix(ctx, "@a:x"); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := s.MatrixRoom(ctx, "!r:x"); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("room after unlink: %v", err)
 			}
+			if _, err := s.MatrixPostItem(ctx, "!r:x", "$e1"); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("post after unlink: %v", err)
+			}
 		})
 	}
+}
+
+func (s *Store) itemByGUID(ctx context.Context, feedID int64, guid string) (int64, error) {
+	var id int64
+	err := s.DB.QueryRow(ctx, "SELECT id FROM items WHERE feed_id=$1 AND guid=$2", feedID, guid).Scan(&id)
+	return id, err
 }

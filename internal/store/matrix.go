@@ -168,3 +168,21 @@ func (s *Store) DeleteMatrixRoom(ctx context.Context, roomID string) error {
 	_, err := s.DB.Exec(ctx, "DELETE FROM matrix_rooms WHERE room_id=$1", roomID)
 	return err
 }
+
+// AddMatrixPost records that a message in a room is about an item.
+func (s *Store) AddMatrixPost(ctx context.Context, roomID, eventID string, itemID int64) error {
+	_, err := s.DB.Exec(ctx, `INSERT INTO matrix_posts (event_id, room_id, item_id, created_at) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (event_id) DO NOTHING`, eventID, roomID, itemID, time.Now().UnixMilli())
+	return err
+}
+
+// MatrixPostItem returns the item a message in a room is about (ErrNotFound
+// if the message is not a post).
+func (s *Store) MatrixPostItem(ctx context.Context, roomID, eventID string) (int64, error) {
+	var itemID int64
+	err := s.DB.QueryRow(ctx, "SELECT item_id FROM matrix_posts WHERE event_id=$1 AND room_id=$2", eventID, roomID).Scan(&itemID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return itemID, err
+}

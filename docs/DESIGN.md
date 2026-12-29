@@ -112,6 +112,8 @@ holding their state.
 - `matrix_rooms` — rooms that get a user's articles, with their owner (the
   linked Matrix ID that set them up) and settings. Unlinking a Matrix ID drops
   its rooms.
+- `matrix_posts` — which item each posted article message is about (for
+  reactions and buttons); dropped with its room.
 - `settings` — instance settings editable by admins (registration mode, …).
 
 ## 5. Fetching
@@ -432,10 +434,17 @@ the rest of Vigilum.
 - **Rooms:** it joins on invite and greets. Only Matrix users linked to a
   Vigilum account can use it (`!login`, §7); anyone else only gets the way
   to link.
-- **The RSS room:** once linked, the room receives that user's new articles
-  (everything, or chosen folders/feeds), batched per room: single messages
-  for a few, a digest beyond a threshold; feeds can be muted per room. A
-  feed's first fetch never posts, as with push.
+- **The RSS room:** once linked, the room receives that user's new articles:
+  the same ones push gets (new items, unread, from feeds with "Notify" on; a
+  feed's first fetch never posts). They are batched per user for 2 minutes,
+  then each room that isn't paused gets one message per article, oldest
+  first, or one digest when there are more than 5 (up to 30 titles grouped
+  by feed, then "…and N more"). An article message is an `m.text` (so it
+  notifies) with the title linked, feed, author and a short excerpt; with
+  an image, it is an `m.image` (the proxy's 800 px thumbnail, uploaded
+  encrypted in encrypted rooms) with that text as its caption. Messages
+  never mention anyone. Articles that arrive while the bot is down are not
+  posted later. Chosen folders/feeds and per-room mutes come with M9.4.
 - **Power level:** publishing commands (MSC4391) means sending state
   events, which needs the level the room asks for them (usually 50). When a
   room becomes someone's RSS room and the bot's level is too low, it says so
