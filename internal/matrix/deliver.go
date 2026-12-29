@@ -31,10 +31,13 @@ const (
 	digestOver = 15
 	// digestMax is how many titles a digest lists.
 	digestMax = 30
-	// imageWidth is the width of the thumbnails posted with articles.
-	imageWidth = 800
-	// maxImageBytes skips images too big to be worth posting.
-	maxImageBytes = 4 << 20
+	// thumbWidth is the width of the thumbnails sent with article images.
+	thumbWidth = 960
+	// largeWidth replaces an original too big or in a format clients
+	// may not show.
+	largeWidth = 1280
+	// maxImageBytes: a bigger original is sent at largeWidth instead.
+	maxImageBytes = 20 << 20
 	excerptRunes  = 280
 	// sendGap spaces out messages, to stay clear of rate limits.
 	sendGap = 300 * time.Millisecond
@@ -128,8 +131,8 @@ func (b *Bot) flush(userID int64) {
 // excerpt as caption, or the text alone when there is no usable image.
 func (b *Bot) sendArticle(ctx context.Context, room id.RoomID, e *store.Entry) {
 	content := articleContent(e)
-	if e.ImageURL != "" && b.Images != nil {
-		if err := b.attachImage(ctx, room, content, e.ImageURL); err != nil {
+	if b.Images != nil {
+		if err := b.attachImage(ctx, room, content, e); err != nil {
 			b.log.Debug().Err(err).Int64("item_id", e.ID).Msg("Posting the article without its image")
 		}
 	}
@@ -180,49 +183,119 @@ func articleContent(e *store.Entry) *event.MessageEventContent {
 	return &content
 }
 
-// attachImage turns content into an m.image whose caption is the text,
-// uploading the image (encrypted in encrypted rooms).
-func (b *Bot) attachImage(ctx context.Context, room id.RoomID, content *event.MessageEventContent, raw string) error {
-	data, ctype, err := b.Images.Image(ctx, raw, imageWidth)
-	if err != nil {
-		return err
+// attachImage turns content into an m.image whose caption is the text:
+// the article's full-size image, with a thumbnail (the feed's own when it
+// has one) and its blurhash. Uploads are encrypted in encrypted rooms.
+func (b *Bot) attachImage(ctx context.Context, room id.RoomID, content *event.MessageEventContent, e *store.Entry) error {
+	full, thumbSrc := articleImages(e)
+	if full == "" {
+		return nil
 	}
-	if len(data) > maxImageBytes {
-		return fmt.Errorf("image too big (%d bytes)", len(data))
+	main, err := b.image(ctx, full, 0)
+	if err != nil || len(main.data) > maxImageBytes {
+		if main, err = b.image(ctx, full, largeWidth); err != nil {
+			return err
+		}
 	}
-	ext, ok := imageExts[ctype]
-	if !ok {
-		return fmt.Errorf("image type %q not posted", ctype)
+	// The thumbnail: smaller than the image, or none (the image is small).
+	thumb, err := b.image(ctx, thumbSrc, thumbWidth)
+	if err != nil && thumbSrc != full {
+		thumb, err = b.image(ctx, full, thumbWidth)
 	}
-	info := &event.FileInfo{MimeType: ctype, Size: len(data)}
-	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
-		info.Width, info.Height = cfg.Width, cfg.Height
+	if err != nil || len(thumb.data) >= len(main.data) {
+		thumb = nil
+	}
+	hashed := main
+	if thumb != nil {
+		hashed = thumb
 	}
 	encrypted, err := b.cli.StateStore.IsEncrypted(ctx, room)
 	if err != nil {
 		return err
 	}
-	var file *attachment.EncryptedFile
-	upload, uploadType := data, ctype
-	if encrypted {
-		file = attachment.NewEncryptedFile()
-		// A copy: the proxy may share data with other callers.
-		upload, uploadType = bytes.Clone(data), "application/octet-stream"
-		file.EncryptInPlace(upload)
+	info := main.info()
+	if img, _, err := image.Decode(bytes.NewReader(hashed.data)); err == nil {
+		info.Blurhash = blurhash(img)
+		info.AnoaBlurhash = info.Blurhash
 	}
-	resp, err := b.cli.UploadBytes(ctx, upload, uploadType)
+	if thumb != nil {
+		url, file, err := b.upload(ctx, thumb.data, thumb.ctype, encrypted)
+		if err != nil {
+			return err
+		}
+		info.ThumbnailInfo = thumb.info()
+		info.ThumbnailURL, info.ThumbnailFile = url, file
+	}
+	url, file, err := b.upload(ctx, main.data, main.ctype, encrypted)
 	if err != nil {
-		return fmt.Errorf("uploading the image: %w", err)
+		return err
 	}
 	content.MsgType = event.MsgImage
-	content.FileName = "image" + ext
+	content.FileName = "image" + imageExts[main.ctype]
 	content.Info = info
-	if file != nil {
-		content.File = &event.EncryptedFileInfo{EncryptedFile: *file, URL: resp.ContentURI.CUString()}
-	} else {
-		content.URL = resp.ContentURI.CUString()
-	}
+	content.URL, content.File = url, file
 	return nil
+}
+
+// articleImages picks an article's full-size image (the lead image of its
+// content, or the original it links to) and its thumbnail (the feed's list
+// image); either stands in for the other.
+func articleImages(e *store.Entry) (full, thumb string) {
+	full, thumb = safeLink(sanitize.FullImage(e.Content)), safeLink(e.ImageURL)
+	if full == "" {
+		full = thumb
+	}
+	if thumb == "" {
+		thumb = full
+	}
+	return full, thumb
+}
+
+type fetchedImage struct {
+	data          []byte
+	ctype         string
+	width, height int
+}
+
+func (f *fetchedImage) info() *event.FileInfo {
+	return &event.FileInfo{MimeType: f.ctype, Size: len(f.data), Width: f.width, Height: f.height}
+}
+
+// image fetches an image through the proxy (width 0: original), only in a
+// format Matrix clients show.
+func (b *Bot) image(ctx context.Context, raw string, width int) (*fetchedImage, error) {
+	data, ctype, err := b.Images.Image(ctx, raw, width)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := imageExts[ctype]; !ok {
+		return nil, fmt.Errorf("image type %q not posted", ctype)
+	}
+	f := &fetchedImage{data: data, ctype: ctype}
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+		f.width, f.height = cfg.Width, cfg.Height
+	}
+	return f, nil
+}
+
+// upload sends a file to the media repository: encrypted (a copy, as the
+// proxy may share data with other callers) in encrypted rooms.
+func (b *Bot) upload(ctx context.Context, data []byte, ctype string, encrypted bool) (id.ContentURIString, *event.EncryptedFileInfo, error) {
+	if !encrypted {
+		resp, err := b.cli.UploadBytes(ctx, data, ctype)
+		if err != nil {
+			return "", nil, fmt.Errorf("uploading an image: %w", err)
+		}
+		return resp.ContentURI.CUString(), nil, nil
+	}
+	file := attachment.NewEncryptedFile()
+	sealed := bytes.Clone(data)
+	file.EncryptInPlace(sealed)
+	resp, err := b.cli.UploadBytes(ctx, sealed, "application/octet-stream")
+	if err != nil {
+		return "", nil, fmt.Errorf("uploading an image: %w", err)
+	}
+	return "", &event.EncryptedFileInfo{EncryptedFile: *file, URL: resp.ContentURI.CUString()}, nil
 }
 
 var imageExts = map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp"}

@@ -21,6 +21,8 @@ var (
 	// Embeds allowed after rewriting (YouTube is moved to youtube-nocookie).
 	iframeAllowed = regexp.MustCompile(`^https://(www\.youtube-nocookie\.com/embed/|player\.vimeo\.com/video/)[^\s"']*$`)
 	spaces        = regexp.MustCompile(`\s+`)
+	// blockTags end a line of text: stripping them leaves a space.
+	blockTags = regexp.MustCompile(`(?i)</?(p|div|br|li|ul|ol|dt|dd|h[1-6]|tr|td|th|blockquote|pre|figure|figcaption|section|article|hr)\b[^>]*>`)
 )
 
 func newPolicy() *bluemonday.Policy {
@@ -63,6 +65,7 @@ func Clean(raw string, base *url.URL) Result {
 
 // Text strips all markup from s and collapses whitespace.
 func Text(s string) string {
+	s = blockTags.ReplaceAllString(s, " ")
 	return strings.TrimSpace(spaces.ReplaceAllString(html.UnescapeString(strip.Sanitize(s)), " "))
 }
 

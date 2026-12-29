@@ -441,8 +441,11 @@ the rest of Vigilum.
   first, or one digest when there are more than 15 (up to 30 titles grouped
   by feed, then "…and N more"). An article message is an `m.text` (so it
   notifies) with the title linked, feed, author and a short excerpt; with
-  an image, it is an `m.image` (the proxy's 800 px thumbnail, uploaded
-  encrypted in encrypted rooms) with that text as its caption. Messages
+  an image, it is an `m.image` with that text as its caption: the full-size
+  image (the content's lead image, or the original a linked thumbnail points
+  to; at 1280 px if over 20 MB), a 960 px thumbnail made from the feed's own
+  thumbnail when it has one, and a blurhash of the thumbnail. All of it is
+  fetched through the image proxy and uploaded encrypted in encrypted rooms. Messages
   never mention anyone. Articles that arrive while the bot is down are not
   posted later. Chosen folders/feeds and per-room mutes come with M9.4.
 - **Power level:** publishing commands (MSC4391) means sending state

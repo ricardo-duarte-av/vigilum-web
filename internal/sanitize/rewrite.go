@@ -187,3 +187,39 @@ func ImageSources(content string, limit int) []string {
 	}
 	return out
 }
+
+// FullImage returns the article's lead image at full size: the first
+// image's link target when it is linked to an image file (a thumbnail
+// pointing at the original), else that image's own src.
+func FullImage(content string) string {
+	var links []string // hrefs of the open <a> elements
+	z := html.NewTokenizer(strings.NewReader(content))
+	for {
+		tt := z.Next()
+		switch tt {
+		case html.ErrorToken:
+			return ""
+		case html.EndTagToken:
+			if name, _ := z.TagName(); string(name) == "a" && len(links) > 0 {
+				links = links[:len(links)-1]
+			}
+		case html.StartTagToken, html.SelfClosingTagToken:
+			tok := z.Token()
+			switch tok.Data {
+			case "a":
+				if tt == html.StartTagToken {
+					links = append(links, attrVal(tok.Attr, "href"))
+				}
+			case "img":
+				src := attrVal(tok.Attr, "src")
+				if src == "" {
+					continue
+				}
+				if len(links) > 0 && isImageFile(links[len(links)-1]) {
+					return strings.TrimSpace(links[len(links)-1])
+				}
+				return src
+			}
+		}
+	}
+}

@@ -76,3 +76,24 @@ func TestNewEntriesBatchesPerUser(t *testing.T) {
 		t.Fatalf("pending: %v", b.pending)
 	}
 }
+
+func TestArticleImages(t *testing.T) {
+	e := entry(1, "Wallhaven", "w1", "https://wallhaven.example/w/1")
+	e.ImageURL = "https://th.example/small/1.jpg"
+	e.Content = `<p><a href="https://w.example/full/1.jpg"><img src="https://th.example/lg/1.jpg"></a></p>`
+	if full, thumb := articleImages(e); full != "https://w.example/full/1.jpg" || thumb != e.ImageURL {
+		t.Errorf("linked original: %q %q", full, thumb)
+	}
+	e.Content = "<p>text only</p>"
+	if full, thumb := articleImages(e); full != e.ImageURL || thumb != e.ImageURL {
+		t.Errorf("list image only: %q %q", full, thumb)
+	}
+	e.ImageURL, e.Content = "", `<img src="https://example.org/a.png">`
+	if full, thumb := articleImages(e); full != "https://example.org/a.png" || thumb != full {
+		t.Errorf("content image only: %q %q", full, thumb)
+	}
+	e.Content = `<img src="data:image/png;base64,AAAA">`
+	if full, _ := articleImages(e); full != "" {
+		t.Errorf("non-http image kept: %q", full)
+	}
+}

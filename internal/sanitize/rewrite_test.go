@@ -63,3 +63,22 @@ func TestRewriteImageLinks(t *testing.T) {
 		t.Errorf("other links: %s", got)
 	}
 }
+
+func TestFullImage(t *testing.T) {
+	for content, want := range map[string]string{
+		`<p><a href="https://w.example/full/a.jpg"><img src="https://th.example/a.jpg"></a></p>`: "https://w.example/full/a.jpg",
+		`<a href="https://example.org/page"><img src="https://th.example/b.jpg"></a>`:            "https://th.example/b.jpg",
+		`<a href="https://w.example/x.png">link</a><img src="https://th.example/c.jpg">`:         "https://th.example/c.jpg",
+		`<p>No images</p>`: "",
+	} {
+		if got := FullImage(content); got != want {
+			t.Errorf("FullImage(%s) = %q, want %q", content, got, want)
+		}
+	}
+}
+
+func TestTextSpacesBlocks(t *testing.T) {
+	if got := Text(`<p>views 4</p><p><a href="#">Full image</a> · page</p><br>end`); got != "views 4 Full image · page end" {
+		t.Errorf("Text = %q", got)
+	}
+}
