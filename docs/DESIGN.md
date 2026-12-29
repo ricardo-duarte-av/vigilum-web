@@ -440,7 +440,7 @@ the rest of Vigilum.
   to link.
 - **The RSS room:** once linked, the room receives that user's new articles:
   new items still unread when the batch goes out (a feed's first fetch never
-  posts); the feeds' "Notify" switch is for push only. They are batched per user for 2 minutes,
+  posts); the feeds' "Notify" switch is for push only. They are batched per user for 1 minute (as push),
   then each room that isn't paused gets one message per article, oldest
   first, or one digest when there are more than 15 (per room: `digest`; up
   to 30 titles grouped by feed, then "…and N more"). An article message is an `m.text` (so it

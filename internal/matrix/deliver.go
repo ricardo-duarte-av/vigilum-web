@@ -25,8 +25,9 @@ import (
 )
 
 const (
-	// defaultWindow batches a user's new articles before posting them.
-	defaultWindow = 2 * time.Minute
+	// defaultWindow batches a user's new articles before posting them; the
+	// same as push, so the phone and Matrix get them together.
+	defaultWindow = time.Minute
 	// digestMax is how many titles a digest lists.
 	digestMax = 30
 	// thumbWidth is the width of the thumbnails sent with article images.
@@ -121,6 +122,7 @@ func (b *Bot) flush(userID int64) {
 		folderOf[s.FeedID] = s.FolderID
 	}
 	for _, r := range active {
+		started := time.Now()
 		room := id.RoomID(r.RoomID)
 		mine, err := b.roomEntries(ctx, r, entries, folderOf)
 		if err != nil {
@@ -138,7 +140,8 @@ func (b *Bot) flush(userID int64) {
 				b.sendArticle(ctx, r, e)
 			}
 		}
-		log.Info().Stringer("room_id", room).Int("articles", len(mine)).Bool("digest", asDigest).Msg("Posted new articles to Matrix")
+		log.Info().Stringer("room_id", room).Int("articles", len(mine)).Bool("digest", asDigest).
+			Dur("took", time.Since(started)).Msg("Posted new articles to Matrix")
 	}
 }
 
