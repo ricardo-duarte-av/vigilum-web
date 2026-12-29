@@ -33,6 +33,14 @@ func TestArticleButtons(t *testing.T) {
 	if got := strings.Join(ids(articleButtons(e, "@owner:x", false, false)), ","); got != "read,star,mute,open" {
 		t.Errorf("unread: %s", got)
 	}
+	// Each state has its own icon: undoing reads as the undone form.
+	icons := map[string]string{}
+	for _, bt := range append(articleButtons(e, "@owner:x", false, false), articleButtons(e, "@owner:x", true, true)...) {
+		icons[bt.ID] = bt.Icon.Emoji
+	}
+	if icons["star"] != "⭐" || icons["unstar"] != "☆" || icons["read"] != "✅" || icons["unread"] != "↩️" {
+		t.Errorf("icons: %v", icons)
+	}
 	if got := strings.Join(ids(articleButtons(e, "@owner:x", true, true)), ","); got != "unread,unstar,mute,open" {
 		t.Errorf("read and starred: %s", got)
 	}

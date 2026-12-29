@@ -56,7 +56,7 @@ func articleButtons(e *store.Entry, owner id.UserID, read, starred bool) []butto
 		out = append(out, cmd("read", "Mark read", "✅", "read", "primary"))
 	}
 	if starred {
-		out = append(out, cmd("unstar", "Unstar", "⭐", "unstar", "secondary"))
+		out = append(out, cmd("unstar", "Unstar", "☆", "unstar", "secondary"))
 	} else {
 		out = append(out, cmd("star", "Star", "⭐", "star", "secondary"))
 	}
