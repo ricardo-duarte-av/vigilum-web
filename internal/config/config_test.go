@@ -73,3 +73,28 @@ func TestNormalizeDatabase(t *testing.T) {
 		}
 	}
 }
+
+func TestMatrixConfig(t *testing.T) {
+	cfg := Default()
+	if cfg.Matrix.Enabled() {
+		t.Fatal("the bot must be off by default")
+	}
+	env := map[string]string{
+		"VIGILUM_MATRIX_HOMESERVER": "https://example.org",
+		"VIGILUM_MATRIX_USER_ID":    "@bot:example.org",
+	}
+	if err := applyEnv(&cfg, func(k string) (string, bool) { v, ok := env[k]; return v, ok }); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Matrix.Enabled() || cfg.Validate() == nil {
+		t.Fatal("a bot without a password must not validate")
+	}
+	cfg.Matrix.Password = "secret"
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Matrix.UserID = "bot"
+	if cfg.Validate() == nil {
+		t.Fatal("a malformed user ID must not validate")
+	}
+}

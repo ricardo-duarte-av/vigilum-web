@@ -54,6 +54,14 @@ fcm:
 push:
   allow_private: false       # allow UnifiedPush endpoints on private addresses
 
+# Matrix bot: off unless homeserver, user_id and password are set.
+matrix:
+  homeserver: ""             # e.g. https://example.org
+  user_id: ""                # e.g. @vigilum:example.org
+  password: ""
+  pickle_key: ""             # encrypts the bot's keys; generated when empty
+  recovery_key: ""           # only if cross-signing was set up elsewhere
+
 fetcher:
   interval: 30m
   workers: 8

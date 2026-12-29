@@ -35,6 +35,7 @@ type Config struct {
 	Fetcher      FetcherConfig    `yaml:"fetcher"`
 	Images       ImagesConfig     `yaml:"images"`
 	Push         PushConfig       `yaml:"push"`
+	Matrix       MatrixConfig     `yaml:"matrix"`
 }
 
 type ServerConfig struct {
@@ -111,6 +112,27 @@ type PushConfig struct {
 	// cannot make the server post to its own network.
 	AllowPrivate bool `yaml:"allow_private"`
 }
+
+// MatrixConfig sets up the Matrix bot, a plain account that posts users'
+// new articles to their rooms (end-to-end encrypted).
+type MatrixConfig struct {
+	// Homeserver is the client-server API base URL, e.g. https://example.org.
+	Homeserver string `yaml:"homeserver"`
+	// UserID is the bot's account, e.g. @vigilum:example.org.
+	UserID string `yaml:"user_id"`
+	// Password logs the bot in at every start (keeping its device) and sets
+	// up cross-signing the first time.
+	Password string `yaml:"password"`
+	// PickleKey encrypts the bot's keys in the database. Generated and kept
+	// in the database when empty.
+	PickleKey string `yaml:"pickle_key"`
+	// RecoveryKey verifies the bot's device when its cross-signing was set
+	// up elsewhere. Vigilum keeps the one it makes itself.
+	RecoveryKey string `yaml:"recovery_key"`
+}
+
+// Enabled reports whether the bot is configured.
+func (m MatrixConfig) Enabled() bool { return m.Homeserver != "" && m.UserID != "" }
 
 // ImagesConfig controls the image proxy, which serves article images and
 // feed icons through Vigilum.
@@ -213,6 +235,17 @@ func (c Config) Validate() error {
 	if c.Images.CacheDays < 1 {
 		errs = append(errs, errors.New("images.cache_days must be at least 1"))
 	}
+	if c.Matrix.Enabled() {
+		if u, err := url.Parse(c.Matrix.Homeserver); err != nil || u.Scheme == "" || u.Host == "" {
+			errs = append(errs, fmt.Errorf("matrix.homeserver must be an absolute URL, got %q", c.Matrix.Homeserver))
+		}
+		if !strings.HasPrefix(c.Matrix.UserID, "@") || !strings.Contains(c.Matrix.UserID, ":") {
+			errs = append(errs, fmt.Errorf("matrix.user_id must look like @bot:example.org, got %q", c.Matrix.UserID))
+		}
+		if c.Matrix.Password == "" {
+			errs = append(errs, errors.New("matrix.password is required when the Matrix bot is configured"))
+		}
+	}
 	return errors.Join(errs...)
 }
 
@@ -297,6 +330,11 @@ func applyEnv(cfg *Config, lookup lookupFunc) error {
 		str("VIGILUM_IMAGE_CACHE_DIR", &cfg.Images.CacheDir),
 		num("VIGILUM_IMAGE_CACHE_DAYS", &cfg.Images.CacheDays),
 		boolean("VIGILUM_PUSH_ALLOW_PRIVATE", &cfg.Push.AllowPrivate),
+		str("VIGILUM_MATRIX_HOMESERVER", &cfg.Matrix.Homeserver),
+		str("VIGILUM_MATRIX_USER_ID", &cfg.Matrix.UserID),
+		str("VIGILUM_MATRIX_PASSWORD", &cfg.Matrix.Password),
+		str("VIGILUM_MATRIX_PICKLE_KEY", &cfg.Matrix.PickleKey),
+		str("VIGILUM_MATRIX_RECOVERY_KEY", &cfg.Matrix.RecoveryKey),
 	}
 	if registration != "" {
 		cfg.Registration = RegistrationMode(strings.ToLower(registration))

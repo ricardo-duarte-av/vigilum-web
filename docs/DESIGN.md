@@ -60,7 +60,7 @@ internal/auth/        passwords, sessions, OIDC client, OAuth server for Android
 internal/web/         page handlers, templ templates, static assets (embedded)
 internal/api/         /api/v1 handlers
 internal/notify/      event fan-out, fcm, unifiedpush, email
-internal/matrix/      bot (milestone 5)
+internal/matrix/      Matrix bot (milestone 9)
 docs/
 ```
 
@@ -106,9 +106,9 @@ holding their state.
 - `push_devices` — user_id, kind (`fcm` | `unifiedpush`), token or endpoint,
   keys (UnifiedPush), last_seen.
 - `email_tokens` — verification / password reset, hashed, expiring.
-- `link_codes` — one-time codes for linking a Matrix account (milestone 5).
+- `link_codes` — one-time codes for linking a Matrix account (milestone 9).
 - `matrix_links`, `matrix_rooms` — Matrix user ↔ Vigilum user, room settings
-  (milestone 5).
+  (milestone 9).
 - `settings` — instance settings editable by admins (registration mode, …).
 
 ## 5. Fetching
@@ -244,7 +244,7 @@ The app is a public OAuth 2.0 client using **authorization code + PKCE**:
 This works the same for password and SSO users, and the app never sees a
 password.
 
-### Matrix (milestone 5)
+### Matrix (milestone 9)
 
 `!login` in a room → bot replies with a one-time link
 `https://<instance>/link/matrix?code=…` → user signs in on the web and confirms
@@ -404,17 +404,51 @@ another tab, the fetcher — without a reload:
 - The hub is in memory: with several server instances, each only sees
   changes made through itself. These endpoints log at debug level.
 
-## 10. Matrix bot (milestone 5)
+## 10. Matrix bot (milestone 9)
 
-- Plain bot account using mautrix `cryptohelper` (E2EE), crypto store in the
-  same database.
-- User invites the bot, runs `!login` (§7), then chooses what the room
-  receives (everything, or chosen folders/feeds).
-- Throttling per room: batch new items into a digest message when several
-  arrive together; per-feed mute.
-- Commands and buttons per MSC4391 / MSC4604 (URLs to be provided), always with
-  a plain-text fallback.
+A plain bot account (`internal/matrix`), with end-to-end encryption through
+mautrix `cryptohelper`; its state and crypto stores live in Vigilum's own
+database (mautrix's `mx_*` / `crypto_*` tables, their own migrations). It
+runs inside the server and keeps retrying, so a homeserver outage never stops
+the rest of Vigilum.
+
+- **Login:** with the configured password at every start, keeping one device
+  (its ID is in the crypto store). The sync position is kept in `settings`,
+  so restarts resume instead of replaying rooms. Commands older than 10
+  minutes (sent while the bot was down) are ignored.
+- **Verification:** on first start the bot creates its cross-signing keys
+  (with its password for the homeserver's confirmation) and keeps the
+  recovery key in `settings`; later starts sign its device with it again.
+- **Rooms:** it joins on invite and greets. Only Matrix users linked to a
+  Vigilum account can use it (`!login`, §7); anyone else only gets the way
+  to link.
+- **The RSS room:** once linked, the room receives that user's new articles
+  (everything, or chosen folders/feeds), batched per room: single messages
+  for a few, a digest beyond a threshold; feeds can be muted per room. A
+  feed's first fetch never posts, as with push.
+- **Power level:** publishing commands (MSC4391) means sending state
+  events, which needs the level the room asks for them (usually 50). When a
+  room becomes someone's RSS room and the bot's level is too low, it says so
+  loudly, mentioning the owner, and checks again whenever the power levels
+  change. Typed commands work regardless.
+- **Commands:** plain text (`!help`, `!login`, …) always works. Where clients
+  support [MSC4391][msc4391], the bot publishes a description of each command
+  (`org.matrix.msc4391.command_description` state events) and accepts
+  structured invocations, visible or hidden
+  (`org.matrix.msc4391.command_invocation`).
+- **Buttons:** article messages carry [MSC4604][msc4604] buttons
+  (`com.beeper.msc4604.buttons`, only for the room's owner): read, star,
+  mute feed, as hidden command invocations. Reactions (✅ ⭐ 🔕) do the same
+  in clients without buttons. Every message has a plain-text body.
 - Appservice mode only if a need appears.
+
+[msc4391]: https://github.com/Gnuxie/matrix-doc/blob/gnuxie/simplified-in-room-bot-commands/proposals/4391-simplified-in-room-bot-commands.md
+[msc4604]: https://github.com/beeper/matrix-spec-proposals/blob/buttons-in-messages/proposals/4604-buttons-in-messages.md
+
+Steps: M9.1 bot core (login, E2EE, cross-signing, join, `!help`); M9.2
+linking; M9.3 delivery and digests; M9.4 commands for sources, mutes, `!add`,
+reactions; M9.5 MSC4391 descriptions and MSC4604 buttons, power-level
+checks; M9.6 web settings and admin status.
 
 ## 11. Configuration and deployment
 
@@ -425,7 +459,7 @@ another tab, the fetcher — without a reload:
 - Sections: `server` (listen, public URL), `database` (type, uri),
   `registration`, `oidc` (issuer, client id/secret, button label), `smtp`,
   `fcm` (service account file), `unifiedpush`, `fetcher` (interval, workers),
-  `matrix` (later), `logging`.
+  `matrix` (homeserver, user ID, password), `logging`.
 - Container image `ghcr.io/ricardo-duarte-av/vigilum-web`, built by GitHub
   Actions on **every push** (tags: branch name, short SHA, `latest` on `main`,
   semver on `v*` tags), **linux/amd64 only**. Sample `docker-compose.yaml` (SQLite, the default),

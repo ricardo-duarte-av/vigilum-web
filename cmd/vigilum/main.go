@@ -24,6 +24,7 @@ import (
 	"github.com/ricardo-duarte-av/vigilum-web/internal/imageproxy"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/live"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/mail"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/matrix"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/push"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/safehttp"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/sample"
@@ -170,6 +171,19 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 		return err
 	}
 	go notifier.Run(ctx)
+
+	if cfg.Matrix.Enabled() {
+		pickleKey := []byte(cfg.Matrix.PickleKey)
+		if len(pickleKey) == 0 {
+			if pickleKey, err = storedKey(ctx, st, "matrix_pickle_key", func() ([]byte, error) { return randomBytes(32) }); err != nil {
+				return err
+			}
+		}
+		bot := matrix.New(cfg.Matrix, st, pickleKey, log.With().Str("component", "matrix").Logger())
+		go bot.Run(ctx)
+	} else {
+		log.Info().Msg("Matrix bot is off (it needs VIGILUM_MATRIX_HOMESERVER, VIGILUM_MATRIX_USER_ID and VIGILUM_MATRIX_PASSWORD)")
+	}
 
 	var sampleFeed http.Handler
 	if cfg.Fetcher.SampleFeed {
