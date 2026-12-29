@@ -10,6 +10,7 @@ import (
 	_ "image/gif" // register decoders for the image sizes
 	_ "image/jpeg"
 	_ "image/png"
+	"math"
 	"net/url"
 	"slices"
 	"strings"
@@ -270,8 +271,11 @@ func (b *Bot) attachImage(ctx context.Context, room id.RoomID, content *event.Me
 		}
 	}
 	// The thumbnail: smaller than the image, or none (the image is small).
+	// The feed's own only if it has the image's shape: feeds often crop
+	// theirs (a portrait wallpaper with a 16:9 preview), and clients lay
+	// the thumbnail out in the image's size.
 	thumb, err := b.image(ctx, thumbSrc, thumbWidth)
-	if err != nil && thumbSrc != full {
+	if thumbSrc != full && (err != nil || !sameShape(thumb, main)) {
 		thumb, err = b.image(ctx, full, thumbWidth)
 	}
 	if err != nil || len(thumb.data) >= len(main.data) {
@@ -307,6 +311,17 @@ func (b *Bot) attachImage(ctx context.Context, room id.RoomID, content *event.Me
 	content.Info = info
 	content.URL, content.File = url, file
 	return nil
+}
+
+// sameShape reports whether two images have the same aspect ratio, give
+// or take rounding (2%). Unknown sizes don't match.
+func sameShape(a, b *fetchedImage) bool {
+	if a == nil || b == nil || a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0 {
+		return false
+	}
+	ra := float64(a.width) / float64(a.height)
+	rb := float64(b.width) / float64(b.height)
+	return math.Abs(ra-rb) <= 0.02*rb
 }
 
 // articleImages picks an article's full-size image (the lead image of its

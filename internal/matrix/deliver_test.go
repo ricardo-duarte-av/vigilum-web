@@ -97,3 +97,22 @@ func TestArticleImages(t *testing.T) {
 		t.Errorf("non-http image kept: %q", full)
 	}
 }
+
+func TestSameShape(t *testing.T) {
+	img := func(w, h int) *fetchedImage { return &fetchedImage{width: w, height: h} }
+	portrait := img(3808, 5712)
+	for _, c := range []struct {
+		thumb *fetchedImage
+		want  bool
+	}{
+		{img(432, 243), false}, // the feed's 16:9 crop of a portrait wallpaper
+		{img(640, 960), true},
+		{img(639, 960), true}, // rounding
+		{img(0, 0), false},
+		{nil, false},
+	} {
+		if got := sameShape(c.thumb, portrait); got != c.want {
+			t.Errorf("sameShape(%+v): %v, want %v", c.thumb, got, c.want)
+		}
+	}
+}
