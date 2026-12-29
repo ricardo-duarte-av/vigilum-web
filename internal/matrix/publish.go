@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"reflect"
 
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/event/cmdschema"
@@ -13,6 +14,13 @@ import (
 // invocationType is a hidden MSC4391 command invocation: a command sent
 // without a visible message (as buttons do).
 var invocationType = event.Type{Type: "org.matrix.msc4391.command_invocation", Class: event.MessageEventType}
+
+// An invocation's content is a message's (the command, its arguments and
+// a fallback body). Registering it lets mautrix parse it, which it tries
+// after decrypting: unknown types there are logged as warnings.
+func init() {
+	event.TypeMap[invocationType] = reflect.TypeOf(event.MessageEventContent{})
+}
 
 // publishCommands makes a room's command descriptions (MSC4391 state, one
 // event per command) match the bot's commands: new and changed ones are

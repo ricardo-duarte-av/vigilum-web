@@ -111,3 +111,14 @@ func TestParameterlessInvocationIsProcessed(t *testing.T) {
 		t.Fatalf("handler ran: %q", ran)
 	}
 }
+
+// Decrypting parses the content by type; an unknown type only warns.
+func TestInvocationTypeParses(t *testing.T) {
+	c := event.Content{VeryRaw: []byte(`{"msgtype":"m.text","body":"/read","org.matrix.msc4391.command":{"command":"read","arguments":{}}}`)}
+	if err := c.ParseRaw(invocationType); err != nil {
+		t.Fatal(err)
+	}
+	if m := c.AsMessage(); m.MSC4391BotCommand == nil || m.MSC4391BotCommand.Command != "read" {
+		t.Fatalf("parsed: %+v", c.Parsed)
+	}
+}
