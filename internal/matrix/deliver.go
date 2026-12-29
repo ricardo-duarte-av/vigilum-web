@@ -206,7 +206,9 @@ func (b *Bot) attachImage(ctx context.Context, room id.RoomID, content *event.Me
 	upload, uploadType := data, ctype
 	if encrypted {
 		file = attachment.NewEncryptedFile()
-		upload, uploadType = file.Encrypt(data), "application/octet-stream"
+		// A copy: the proxy may share data with other callers.
+		upload, uploadType = bytes.Clone(data), "application/octet-stream"
+		file.EncryptInPlace(upload)
 	}
 	resp, err := b.cli.UploadBytes(ctx, upload, uploadType)
 	if err != nil {
