@@ -3,11 +3,16 @@ package matrix
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/dbutil"
+	"go.mau.fi/util/ptr"
 	"maunium.net/go/mautrix/crypto"
+	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
 	"maunium.net/go/mautrix/sqlstatestore"
 
 	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
@@ -64,5 +69,40 @@ func TestSyncStoreKeepsPosition(t *testing.T) {
 	}
 	if v, _ := s.LoadFilterID(ctx, ""); v != "f1" {
 		t.Errorf("filter %q", v)
+	}
+}
+
+func TestPowerLevelNeededForCommands(t *testing.T) {
+	bot := id.UserID("@vigilum:example.org")
+	pl := &event.PowerLevelsEventContent{StateDefaultPtr: ptr.Ptr(50)}
+	if have, need, _ := levels(pl, bot); have != 0 || need != 50 {
+		t.Fatalf("default: have %d need %d", have, need)
+	}
+	pl.Users = map[id.UserID]int{bot: 50}
+	if have, need, _ := levels(pl, bot); have < need {
+		t.Fatalf("moderator: have %d need %d", have, need)
+	}
+	// A room can lower (or raise) the level for this one event type.
+	pl.Users = nil
+	pl.Events = map[string]int{event.StateMSC4391BotCommand.Type: 0}
+	if have, need, _ := levels(pl, bot); have < need {
+		t.Fatalf("per-type override: have %d need %d", have, need)
+	}
+	if txt := lowPowerText("@me:example.org", 0, 50); !strings.Contains(txt, "**50**") || !strings.Contains(txt, "https://matrix.to/#/@me:example.org") {
+		t.Fatalf("warning: %s", txt)
+	}
+}
+
+func TestLoginLimiter(t *testing.T) {
+	l := loginLimiter{last: map[id.UserID]time.Time{}}
+	now := time.Now()
+	if !l.allow("@a:x", now) || l.allow("@a:x", now.Add(time.Second)) {
+		t.Fatal("a second link right away must wait")
+	}
+	if !l.allow("@b:x", now) {
+		t.Fatal("other users are not limited")
+	}
+	if !l.allow("@a:x", now.Add(loginEvery)) {
+		t.Fatal("after the wait a new link is fine")
 	}
 }

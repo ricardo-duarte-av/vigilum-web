@@ -1,0 +1,26 @@
+package views
+
+// MatrixLinkData describes a pending link of a Matrix account (!login).
+type MatrixLinkData struct {
+	MatrixUser string
+	Email      string
+	Code       string
+}
+
+templ MatrixLinkPage(s Shell, d MatrixLinkData) {
+	@Page(s) {
+		@Card("Link your Matrix account?") {
+			<p>
+				The Vigilum bot will link <strong>{ d.MatrixUser }</strong> to your Vigilum account <strong>{ d.Email }</strong>,
+				and post your new articles in the room you asked from.
+			</p>
+			<p class="hint">Only continue if you sent <code>!login</code> to the bot yourself. You can unlink at any time with <code>!logout</code>.</p>
+			<form method="post" action="/link/matrix" class="stack">
+				<input type="hidden" name="code" value={ d.Code }/>
+				<button type="submit" name="decision" value="link" autofocus>Link</button>
+				<button type="submit" name="decision" value="cancel" class="text">Cancel</button>
+			</form>
+			<p class="hint">Not { d.Email }? <a href="/account">Switch account</a> by signing out first.</p>
+		}
+	}
+}

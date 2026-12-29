@@ -106,9 +106,12 @@ holding their state.
 - `push_devices` — user_id, kind (`fcm` | `unifiedpush`), token or endpoint,
   keys (UnifiedPush), last_seen.
 - `email_tokens` — verification / password reset, hashed, expiring.
-- `link_codes` — one-time codes for linking a Matrix account (milestone 9).
-- `matrix_links`, `matrix_rooms` — Matrix user ↔ Vigilum user, room settings
-  (milestone 9).
+- `matrix_link_codes` — one-time codes for linking a Matrix account (hashed,
+  10 minutes, single use).
+- `matrix_links` — Matrix user ↔ Vigilum user (several Matrix IDs per user).
+- `matrix_rooms` — rooms that get a user's articles, with their owner (the
+  linked Matrix ID that set them up) and settings. Unlinking a Matrix ID drops
+  its rooms.
 - `settings` — instance settings editable by admins (registration mode, …).
 
 ## 5. Fetching
@@ -246,10 +249,17 @@ password.
 
 ### Matrix (milestone 9)
 
-`!login` in a room → bot replies with a one-time link
-`https://<instance>/link/matrix?code=…` → user signs in on the web and confirms
-"link @user:server to this account" → bot confirms in the room. No credentials
-are ever sent in Matrix.
+`!login` in a direct chat with the bot → bot replies with a one-time link
+`https://<instance>/link/matrix?code=…` (10 minutes, single use) → user signs
+in on the web and confirms "link @user:server to this account" → the Matrix ID
+is linked, the chat becomes their RSS room and the bot confirms there. No
+credentials are ever sent in Matrix.
+
+Links are only handed out in a room with just the user and the bot: in a
+shared room, someone else could open the link first and tie the user's
+Matrix ID to their own Vigilum account. Once linked, `!login` in any room
+makes it an RSS room (with a warning when others are in it); `!logout`
+unlinks the Matrix ID and drops its rooms.
 
 ## 8. REST API (v1)
 

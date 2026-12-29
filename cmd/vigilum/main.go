@@ -172,6 +172,7 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 	}
 	go notifier.Run(ctx)
 
+	var bot *matrix.Bot
 	if cfg.Matrix.Enabled() {
 		pickleKey := []byte(cfg.Matrix.PickleKey)
 		if len(pickleKey) == 0 {
@@ -179,7 +180,7 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 				return err
 			}
 		}
-		bot := matrix.New(cfg.Matrix, st, pickleKey, log.With().Str("component", "matrix").Logger())
+		bot = matrix.New(cfg.Matrix, cfg.Server.PublicURL, st, pickleKey, log.With().Str("component", "matrix").Logger())
 		go bot.Run(ctx)
 	} else {
 		log.Info().Msg("Matrix bot is off (it needs VIGILUM_MATRIX_HOMESERVER, VIGILUM_MATRIX_USER_ID and VIGILUM_MATRIX_PASSWORD)")
@@ -208,7 +209,7 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,
-		Handler:           web.New(cfg, web.Deps{DB: st, Accounts: accounts, Feeds: feeds, Apps: apps, Images: images, Push: notifier, Live: hub, Sample: sampleFeed}, log),
+		Handler:           web.New(cfg, web.Deps{DB: st, Accounts: accounts, Feeds: feeds, Apps: apps, Images: images, Push: notifier, Live: hub, Sample: sampleFeed, Matrix: matrixLinker(bot)}, log),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
@@ -315,4 +316,12 @@ func newNotifier(ctx context.Context, cfg config.Config, st *store.Store, images
 	n := push.NewNotifier(st, fcm, up, images, log)
 	n.OnConfigError = alerts.PushConfigError
 	return n, nil
+}
+
+// matrixLinker keeps a nil bot a nil interface for the web server.
+func matrixLinker(bot *matrix.Bot) web.MatrixLinker {
+	if bot == nil {
+		return nil
+	}
+	return bot
 }

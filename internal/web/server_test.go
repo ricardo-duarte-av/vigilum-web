@@ -21,6 +21,7 @@ import (
 	"github.com/ricardo-duarte-av/vigilum-web/internal/imageproxy"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/live"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/mail"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/matrix"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/push"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
@@ -90,7 +91,9 @@ func newEnv(t *testing.T, idp *fakeIDP, mutate ...func(*config.Config)) *testEnv
 	env.live = live.NewHub()
 	env.feeds.SetLive(env.live)
 	env.fetcher.SetObserver(func(users []int64) { env.live.PublishMany(users, live.New) })
-	handler = New(cfg, Deps{DB: st, Accounts: env.accounts, Feeds: env.feeds, Apps: env.apps, Images: env.images, Push: env.push, Live: env.live}, zerolog.Nop())
+	// A Matrix bot that never starts: its link pages only use the database.
+	bot := matrix.New(config.MatrixConfig{}, env.srv.URL, st, []byte("pickle"), zerolog.Nop())
+	handler = New(cfg, Deps{DB: st, Accounts: env.accounts, Feeds: env.feeds, Apps: env.apps, Images: env.images, Push: env.push, Live: env.live, Matrix: bot}, zerolog.Nop())
 	return env
 }
 

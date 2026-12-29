@@ -41,6 +41,7 @@ type Server struct {
 	feeds    *service.Feeds
 	apps     *service.Apps
 	push     Push
+	matrix   MatrixLinker
 	images   ImageProxy
 	oidc     *oidcClient
 	log      zerolog.Logger
@@ -64,6 +65,13 @@ type ImageProxy interface {
 	URL(raw string, width int) string
 }
 
+// MatrixLinker is the part of the Matrix bot the web server uses: the
+// confirmation page of !login's one-time link.
+type MatrixLinker interface {
+	PendingLink(ctx context.Context, code string) (matrixUser string, err error)
+	CompleteLink(ctx context.Context, userID int64, code string) (matrixUser string, err error)
+}
+
 // Push is the part of push.Notifier the web server uses.
 type Push interface {
 	FCMProjectID() string
@@ -84,6 +92,8 @@ type Deps struct {
 	Live     *live.Hub // nil: no live updates
 	// Sample serves the test feed under /sample/; nil when it is off.
 	Sample http.Handler
+	// Matrix is the Matrix bot; nil when it is off.
+	Matrix MatrixLinker
 }
 
 func New(cfg config.Config, d Deps, log zerolog.Logger) *Server {
@@ -95,6 +105,7 @@ func New(cfg config.Config, d Deps, log zerolog.Logger) *Server {
 		feeds:          d.Feeds,
 		apps:           d.Apps,
 		push:           d.Push,
+		matrix:         d.Matrix,
 		tokenFailures:  newLimiter(30, 15*time.Minute),
 		subscribeLimit: newLimiter(30, 10*time.Minute),
 		log:            log.With().Str("component", "web").Logger(),
@@ -198,6 +209,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 }
 
 func (s *Server) apiRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /link/matrix", s.requireUser(s.handleMatrixLinkForm))
+	mux.HandleFunc("POST /link/matrix", s.requireUser(s.handleMatrixLink))
 	mux.HandleFunc("GET /oauth/authorize", s.requireUser(s.handleAuthorize))
 	mux.HandleFunc("POST /oauth/authorize", s.requireUser(s.handleAuthorizeDecision))
 	mux.HandleFunc("POST /oauth/token", s.handleToken)

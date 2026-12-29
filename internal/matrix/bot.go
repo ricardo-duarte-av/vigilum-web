@@ -36,6 +36,7 @@ const (
 // ends, so a homeserver outage never stops the rest of Vigilum.
 type Bot struct {
 	cfg       config.MatrixConfig
+	publicURL string
 	st        *store.Store
 	pickleKey []byte
 	log       zerolog.Logger
@@ -44,7 +45,8 @@ type Bot struct {
 	crypto *cryptohelper.CryptoHelper
 	proc   *commands.Processor[*Bot]
 
-	ready atomic.Bool
+	ready  atomic.Bool
+	logins loginLimiter
 
 	// Rooms joined on invite and not yet greeted: the greeting waits for
 	// the join to come back in sync, with the room's state (encryption).
@@ -53,8 +55,11 @@ type Bot struct {
 }
 
 // New prepares the bot; nothing touches the network until Run.
-func New(cfg config.MatrixConfig, st *store.Store, pickleKey []byte, log zerolog.Logger) *Bot {
-	return &Bot{cfg: cfg, st: st, pickleKey: pickleKey, log: log, toGreet: map[id.RoomID]bool{}}
+func New(cfg config.MatrixConfig, publicURL string, st *store.Store, pickleKey []byte, log zerolog.Logger) *Bot {
+	return &Bot{
+		cfg: cfg, publicURL: publicURL, st: st, pickleKey: pickleKey, log: log,
+		toGreet: map[id.RoomID]bool{}, logins: loginLimiter{last: map[id.UserID]time.Time{}},
+	}
 }
 
 // UserID is the bot's Matrix ID.
@@ -146,6 +151,7 @@ func (b *Bot) start(ctx context.Context) error {
 
 	syncer.OnEventType(event.StateMember, b.onMember)
 	syncer.OnEventType(event.EventMessage, b.onMessage)
+	syncer.OnEventType(event.StatePowerLevels, b.onPowerLevels)
 	return nil
 }
 
@@ -212,11 +218,13 @@ func (b *Bot) onMember(ctx context.Context, evt *event.Event) {
 		if greet {
 			b.notice(ctx, evt.RoomID, welcomeText)
 		}
+	case event.MembershipLeave, event.MembershipBan:
+		b.forgetRoom(ctx, evt.RoomID)
 	}
 }
 
 func (b *Bot) onMessage(ctx context.Context, evt *event.Event) {
-	if evt.Sender == b.UserID() || time.Since(time.UnixMilli(evt.Timestamp)) > maxCommandAge {
+	if evt.Sender == b.UserID() || tooOld(evt) {
 		return
 	}
 	b.proc.Process(ctx, evt)
@@ -228,6 +236,11 @@ func (b *Bot) notice(ctx context.Context, roomID id.RoomID, markdown string) {
 	if _, err := b.cli.SendMessageEvent(ctx, roomID, event.EventMessage, content); err != nil {
 		b.log.Warn().Err(err).Stringer("room_id", roomID).Msg("Sending a Matrix message failed")
 	}
+}
+
+// tooOld reports events from before the bot came back (or long delayed).
+func tooOld(evt *event.Event) bool {
+	return time.Since(time.UnixMilli(evt.Timestamp)) > maxCommandAge
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {
