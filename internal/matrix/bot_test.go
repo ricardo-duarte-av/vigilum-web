@@ -9,7 +9,6 @@ import (
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/dbutil"
-	"go.mau.fi/util/ptr"
 	"maunium.net/go/mautrix/crypto"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
@@ -74,7 +73,8 @@ func TestSyncStoreKeepsPosition(t *testing.T) {
 
 func TestPowerLevelNeededForCommands(t *testing.T) {
 	bot := id.UserID("@vigilum:example.org")
-	pl := &event.PowerLevelsEventContent{StateDefaultPtr: ptr.Ptr(50)}
+	stateDefault := 50
+	pl := &event.PowerLevelsEventContent{StateDefaultPtr: &stateDefault}
 	if have, need, _ := levels(pl, bot); have != 0 || need != 50 {
 		t.Fatalf("default: have %d need %d", have, need)
 	}

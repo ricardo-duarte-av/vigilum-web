@@ -57,7 +57,7 @@ func hashCode(code string) []byte {
 // two of us, so nobody else can grab the link) or, once linked, makes the
 // room their RSS room.
 func (b *Bot) cmdLogin(ce *commands.Event[*Bot]) {
-	ctx, sender, room := ce.Ctx, ce.Event.Sender, ce.Event.RoomID
+	ctx, sender, room := ce.Ctx, ce.Sender, ce.RoomID
 	userID, err := b.st.MatrixLinkedUser(ctx, sender.String())
 	if err == nil {
 		b.makeRSSRoom(ctx, room, userID, sender)
@@ -159,7 +159,7 @@ func (b *Bot) announceRoom(ctx context.Context, room id.RoomID, owner id.UserID)
 }
 
 func (b *Bot) cmdLogout(ce *commands.Event[*Bot]) {
-	ctx, sender := ce.Ctx, ce.Event.Sender
+	ctx, sender := ce.Ctx, ce.Sender
 	if _, err := b.st.MatrixLinkedUser(ctx, sender.String()); errors.Is(err, store.ErrNotFound) {
 		ce.Respond("You aren't linked to a Vigilum account.", commands.ReplyOpts{Reply: true})
 		return
@@ -177,7 +177,7 @@ func (b *Bot) cmdLogout(ce *commands.Event[*Bot]) {
 }
 
 func (b *Bot) cmdStatus(ce *commands.Event[*Bot]) {
-	ctx, sender, roomID := ce.Ctx, ce.Event.Sender, ce.Event.RoomID
+	ctx, sender, roomID := ce.Ctx, ce.Sender, ce.RoomID
 	var lines []string
 	if _, err := b.st.MatrixLinkedUser(ctx, sender.String()); err == nil {
 		lines = append(lines, fmt.Sprintf("- **%s** is linked to a Vigilum account.", sender))
@@ -208,7 +208,7 @@ func (b *Bot) cmdStatus(ce *commands.Event[*Bot]) {
 }
 
 func (b *Bot) fail(ce *commands.Event[*Bot], err error) {
-	b.log.Error().Err(err).Str("command", ce.Command).Stringer("room_id", ce.Event.RoomID).Msg("Matrix command failed")
+	b.log.Error().Err(err).Str("command", ce.Command).Stringer("room_id", ce.RoomID).Msg("Matrix command failed")
 	ce.Respond("Something went wrong on my side; please try again later.", commands.ReplyOpts{Reply: true})
 }
 
