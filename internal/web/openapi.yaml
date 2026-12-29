@@ -34,6 +34,31 @@ components:
       type: http
       scheme: bearer
   schemas:
+    MatrixRoomSettings:
+      type: object
+      properties:
+        paused: { type: boolean }
+        quiet: { type: boolean, description: "Post as notices" }
+        reactions: { type: boolean, description: "The bot adds ✅ ⭐ 🔕 under each article" }
+        digest_over: { type: integer, description: "One digest when more than this many arrive at once; 0 always, -1 never" }
+        feed_ids: { type: array, items: { type: integer, format: int64 }, description: "Only these feeds (and folders); both empty: all" }
+        folder_ids: { type: array, items: { type: integer, format: int64 } }
+        muted_feed_ids: { type: array, items: { type: integer, format: int64 } }
+    MatrixRoom:
+      allOf:
+        - { $ref: "#/components/schemas/MatrixRoomSettings" }
+        - type: object
+          properties:
+            room_id: { type: string }
+            name: { type: string }
+            matrix_user: { type: string, description: "Who set it up" }
+    Matrix:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        bot_id: { type: string }
+        links: { type: array, items: { type: string } }
+        rooms: { type: array, items: { $ref: "#/components/schemas/MatrixRoom" } }
     Error:
       type: object
       required: [error, message]
@@ -361,3 +386,49 @@ paths:
         "204": { $ref: "#/components/responses/NoContent" }
         "404": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
+  /matrix:
+    get:
+      summary: The Matrix bot as the user sees it (enabled false when the server runs none)
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/Matrix" } } }
+  /matrix/links/{user}:
+    parameters: [{ name: user, in: path, required: true, schema: { type: string }, description: "A linked Matrix ID, URL-encoded" }]
+    delete:
+      summary: Unlink a Matrix account (its rooms stop getting articles)
+      responses: { "204": { $ref: "#/components/responses/NoContent" }, "404": { $ref: "#/components/responses/Error" } }
+  /matrix/rooms/{room}:
+    parameters: [{ name: room, in: path, required: true, schema: { type: string }, description: "A room ID, URL-encoded" }]
+    put:
+      summary: Set a room's settings (all of them)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/MatrixRoomSettings" } } }
+      responses: { "204": { $ref: "#/components/responses/NoContent" }, "404": { $ref: "#/components/responses/Error" } }
+    delete:
+      summary: Stop posting to a room; the bot leaves it
+      responses: { "204": { $ref: "#/components/responses/NoContent" }, "404": { $ref: "#/components/responses/Error" } }
+  /admin/matrix:
+    get:
+      summary: The bot's state, for admins (the recovery key is only on the web)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id: { type: string }
+                  homeserver: { type: string }
+                  device_id: { type: string }
+                  running: { type: boolean }
+                  last_error: { type: string, description: "Why it last failed to start; absent if it didn't" }
+                  last_error_at: { type: integer, format: int64 }
+                  users: { type: integer }
+                  links: { type: integer }
+                  rooms: { type: integer }
+                  posts: { type: integer }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }

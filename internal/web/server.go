@@ -250,6 +250,11 @@ func (s *Server) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/push", s.api(s.apiSetPush))
 	mux.HandleFunc("DELETE /api/v1/push", s.api(s.apiDeletePush))
 	mux.HandleFunc("POST /api/v1/push/test", s.api(s.apiTestPush))
+	mux.HandleFunc("GET /api/v1/matrix", s.api(s.apiMatrix))
+	mux.HandleFunc("DELETE /api/v1/matrix/links/{user}", s.api(s.apiMatrixUnlink))
+	mux.HandleFunc("PUT /api/v1/matrix/rooms/{room}", s.api(s.apiMatrixUpdateRoom))
+	mux.HandleFunc("DELETE /api/v1/matrix/rooms/{room}", s.api(s.apiMatrixRemoveRoom))
+	mux.HandleFunc("GET /api/v1/admin/matrix", s.api(s.apiAdminMatrix))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		apiError(w, http.StatusNotFound, "not_found", "no such API endpoint")
 	})

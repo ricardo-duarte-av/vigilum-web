@@ -169,3 +169,53 @@ func TestAccountMatrix(t *testing.T) {
 		t.Errorf("admin page: %s", body)
 	}
 }
+
+func TestMatrixAPI(t *testing.T) {
+	env := newEnv(t, nil)
+	c := env.client(false)
+	env.setup(c)
+	ctx := context.Background()
+	verifier, challenge := pkce()
+	st, out := tokenRequest(t, env, url.Values{"grant_type": {"authorization_code"}, "client_id": {appClient},
+		"redirect_uri": {appRedirect}, "code": {signInApp(t, env, c, challenge)}, "code_verifier": {verifier}})
+	if st != 200 {
+		t.Fatalf("token: %d %v", st, out)
+	}
+	a := &app{t: t, env: env, access: out["access_token"].(string)}
+	me := mustUser(t, env, "admin@example.org")
+	feed, _, _ := env.store.GetOrCreateFeed(ctx, "https://example.org/feed")
+	if err := env.store.Subscribe(ctx, &store.Subscription{UserID: me.ID, FeedID: feed.ID}); err != nil {
+		t.Fatal(err)
+	}
+	_ = env.store.LinkMatrix(ctx, "@me:example.org", me.ID)
+	_ = env.store.SetMatrixRoom(ctx, "!dm:example.org", me.ID, "@me:example.org")
+
+	var m apiMatrix
+	a.json("GET", "/api/v1/matrix", nil, 200, &m)
+	if !m.Enabled || len(m.Links) != 1 || len(m.Rooms) != 1 || m.Rooms[0].DigestOver != store.DefaultDigestOver || m.Rooms[0].FeedIDs == nil {
+		t.Fatalf("matrix: %+v", m)
+	}
+	room := "/api/v1/matrix/rooms/" + url.PathEscape("!dm:example.org")
+	a.json("PUT", room, map[string]any{"quiet": true, "digest_over": -1, "feed_ids": []int64{feed.ID}, "muted_feed_ids": []int64{feed.ID}}, 204, nil)
+	a.json("GET", "/api/v1/matrix", nil, 200, &m)
+	if r := m.Rooms[0]; !r.Quiet || r.DigestOver != store.DigestNever || len(r.FeedIDs) != 1 || len(r.MutedIDs) != 1 {
+		t.Fatalf("after PUT: %+v", r)
+	}
+	a.json("PUT", "/api/v1/matrix/rooms/"+url.PathEscape("!nope:example.org"), map[string]any{}, 404, nil)
+
+	// Bot status for admins, without the recovery key.
+	_ = env.store.SetSetting(ctx, "matrix_recovery_key", "EsTx abcd")
+	r, body := a.call("GET", "/api/v1/admin/matrix", nil)
+	if r.StatusCode != 200 || strings.Contains(string(body), "EsTx") || !strings.Contains(string(body), `"running":false`) {
+		t.Fatalf("admin status: %d %s", r.StatusCode, body)
+	}
+	_ = env.store.SetUserAdmin(ctx, me.ID, false)
+	a.json("GET", "/api/v1/admin/matrix", nil, 403, nil)
+
+	a.json("DELETE", room, nil, 204, nil)
+	a.json("DELETE", "/api/v1/matrix/links/"+url.PathEscape("@me:example.org"), nil, 204, nil)
+	a.json("GET", "/api/v1/matrix", nil, 200, &m)
+	if len(m.Links) != 0 || len(m.Rooms) != 0 {
+		t.Fatalf("after removal: %+v", m)
+	}
+}
