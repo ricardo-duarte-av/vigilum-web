@@ -1,5 +1,13 @@
 package views
 
+import (
+	"strconv"
+	"time"
+
+	"github.com/ricardo-duarte-av/vigilum-web/internal/matrix"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
+)
+
 // MatrixLinkData describes a pending link of a Matrix account (!login).
 type MatrixLinkData struct {
 	MatrixUser string
@@ -21,6 +29,192 @@ templ MatrixLinkPage(s Shell, d MatrixLinkData) {
 				<button type="submit" name="decision" value="cancel" class="text">Cancel</button>
 			</form>
 			<p class="hint">Not { d.Email }? <a href="/account">Switch account</a> by signing out first.</p>
+		}
+	}
+}
+
+// AccountMatrixData is Account › Matrix.
+type AccountMatrixData struct {
+	Enabled  bool
+	Overview *matrix.Overview
+}
+
+templ AccountMatrixPage(s Shell, d AccountMatrixData) {
+	@Page(s) {
+		<h1>Matrix</h1>
+		if !d.Enabled {
+			@Card("No Matrix bot") {
+				<p>This Vigilum server doesn't run a Matrix bot. An admin can set one up with the <code>VIGILUM_MATRIX_*</code> settings.</p>
+			}
+		} else {
+			<section class="card">
+				<h2>Get your articles in Matrix</h2>
+				<p>
+					Start a direct chat with <code>{ d.Overview.BotID }</code> and send <code>!login</code>: it gives you a link to confirm here.
+					Once linked, <code>!login</code> in any room makes it get your articles too. <code>!help</code> lists everything the bot does.
+				</p>
+			</section>
+			<section class="card">
+				<h2>Linked Matrix accounts</h2>
+				if len(d.Overview.Links) == 0 {
+					<p class="hint">None yet.</p>
+				} else {
+					<ul class="rows">
+						for _, who := range d.Overview.Links {
+							<li>
+								<code>{ who }</code>
+								<form method="post" action="/account/matrix/unlink" class="inline">
+									<input type="hidden" name="matrix_user" value={ who }/>
+									<button type="submit" class="text danger">Unlink</button>
+								</form>
+							</li>
+						}
+					</ul>
+					<p class="hint">Unlinking an account stops all the rooms it set up.</p>
+				}
+			</section>
+			for _, room := range d.Overview.Rooms {
+				@matrixRoomCard(d.Overview, room)
+			}
+		}
+	}
+}
+
+templ matrixRoomCard(o *matrix.Overview, room *matrix.RoomView) {
+	<section class="card">
+		<h2>
+			{ room.Name }
+			if room.Paused {
+				<span class="chip">Paused</span>
+			}
+		</h2>
+		<p class="hint"><code>{ room.RoomID }</code> · set up by <code>{ room.MatrixUser }</code></p>
+		<form method="post" action="/account/matrix/room" class="stack">
+			<input type="hidden" name="room" value={ room.RoomID }/>
+			<label class="check"><input type="checkbox" name="paused" value="1" checked?={ room.Paused }/> Paused: post nothing for now</label>
+			<label class="check"><input type="checkbox" name="quiet" value="1" checked?={ room.Quiet }/> Quiet: post as notices, which don't notify</label>
+			<label class="check"><input type="checkbox" name="reactions" value="1" checked?={ room.Reactions }/> Add ✅ ⭐ 🔕 under each article, to tap</label>
+			<div class="row">
+				<label>
+					Digest
+					<select name="digest_mode">
+						<option value="over" selected?={ room.DigestOver > 0 }>When more than…</option>
+						<option value="always" selected?={ room.DigestOver == 0 }>Always</option>
+						<option value="never" selected?={ room.DigestOver == store.DigestNever }>Never</option>
+					</select>
+				</label>
+				<label>Articles at once <input type="number" name="digest_over" min="1" max="1000" value={ digestOver(room.DigestOver) }/></label>
+			</div>
+			<details>
+				<summary>Feeds: { roomFeedsSummary(room) }</summary>
+				<fieldset class="radios">
+					<label class="radio"><input type="radio" name="sources" value="all" checked?={ !room.Limited() }/> <span>All my feeds</span></label>
+					<label class="radio"><input type="radio" name="sources" value="only" checked?={ room.Limited() }/> <span>Only the ones ticked under “Post”</span></label>
+				</fieldset>
+				<div class="table-wrap">
+					<table>
+						<thead><tr><th>Feed</th><th>Post</th><th>Mute</th></tr></thead>
+						<tbody>
+							for _, f := range o.Folders {
+								<tr>
+									<td><strong>{ f.Name }</strong> <span class="hint">(folder)</span></td>
+									<td><input type="checkbox" name="folder" value={ id64(f.ID) } checked?={ room.HasFolder(f.ID) } aria-label={ "Post folder " + f.Name }/></td>
+									<td></td>
+								</tr>
+								for _, sub := range o.Feeds {
+									if sub.FolderID == f.ID {
+										@matrixFeedRow(room, sub, true)
+									}
+								}
+							}
+							for _, sub := range o.Feeds {
+								if sub.FolderID == 0 {
+									@matrixFeedRow(room, sub, false)
+								}
+							}
+						</tbody>
+					</table>
+				</div>
+			</details>
+			<button type="submit" name="action" value="save">Save</button>
+		</form>
+		<details class="confirm">
+			<summary class="danger">Remove room</summary>
+			<form method="post" action="/account/matrix/room">
+				<input type="hidden" name="room" value={ room.RoomID }/>
+				<p>The bot stops posting here and leaves the room.</p>
+				<button type="submit" name="action" value="remove" class="danger">Remove</button>
+			</form>
+		</details>
+	</section>
+}
+
+templ matrixFeedRow(room *matrix.RoomView, sub *store.Subscription, inFolder bool) {
+	<tr>
+		<td>
+			if inFolder {
+				<span class="indent"></span>
+			}
+			{ sub.DisplayTitle() } <span class="hint">{ id64(sub.FeedID) }</span>
+		</td>
+		<td><input type="checkbox" name="feed" value={ id64(sub.FeedID) } checked?={ room.HasFeed(sub.FeedID) } aria-label={ "Post " + sub.DisplayTitle() }/></td>
+		<td><input type="checkbox" name="mute" value={ id64(sub.FeedID) } checked?={ room.Muted(sub.FeedID) } aria-label={ "Mute " + sub.DisplayTitle() }/></td>
+	</tr>
+}
+
+templ AdminMatrixPage(s Shell, st *matrix.Status, now time.Time) {
+	@Page(s) {
+		<h1>Admin</h1>
+		@AdminNav("matrix")
+		if st == nil {
+			@Card("The Matrix bot is off") {
+				<p>
+					It needs <code>VIGILUM_MATRIX_HOMESERVER</code>, <code>VIGILUM_MATRIX_USER_ID</code> and <code>VIGILUM_MATRIX_PASSWORD</code>
+					(a plain account on your homeserver). See <code>.env.sample</code>.
+				</p>
+			}
+		} else {
+			<section class="card">
+				<h2>
+					Bot
+					if st.Running {
+						<span class="chip primary">Running</span>
+					} else {
+						<span class="chip danger">Not running</span>
+					}
+				</h2>
+				<ul class="rows">
+					<li><span>Account</span> <code>{ st.UserID }</code></li>
+					<li><span>Homeserver</span> <code>{ st.Homeserver }</code></li>
+					if st.DeviceID != "" {
+						<li><span>Device</span> <code>{ st.DeviceID }</code></li>
+					}
+					<li><span>Vigilum users linked</span> <span>{ strconv.Itoa(st.Counts.Users) } ({ strconv.Itoa(st.Counts.Links) } Matrix accounts)</span></li>
+					<li><span>Rooms</span> <span>{ strconv.Itoa(st.Counts.Rooms) }</span></li>
+					<li><span>Articles posted</span> <span>{ strconv.Itoa(st.Counts.Posts) }</span></li>
+				</ul>
+				if st.LastError != "" {
+					<div class="notice">
+						<p><strong>It last failed to start</strong> { relTime(st.LastErrorAt, now.UnixMilli()) }: <code>{ st.LastError }</code></p>
+						<p class="hint">It keeps retrying, waiting longer each time (up to 15 minutes). The server log has the details.</p>
+					</div>
+				}
+			</section>
+			<section class="card">
+				<h2>Recovery key</h2>
+				if st.RecoveryKey == "" {
+					<p class="hint">None is kept: the bot's cross-signing isn't set up yet, or was set up elsewhere without <code>VIGILUM_MATRIX_RECOVERY_KEY</code>.</p>
+				} else {
+					<p class="hint">
+						It unlocks the bot's cross-signing keys, which make its device verified. The bot keeps it in the database and needs nothing from you;
+						save it somewhere safe in case the database is lost, and never share it.
+					</p>
+					<details>
+						<summary>Show the recovery key</summary>
+						<p><code class="big">{ st.RecoveryKey }</code></p>
+					</details>
+				}
+			</section>
 		}
 	}
 }

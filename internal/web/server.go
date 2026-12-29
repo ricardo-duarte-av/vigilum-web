@@ -20,6 +20,7 @@ import (
 
 	"github.com/ricardo-duarte-av/vigilum-web/internal/config"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/live"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/matrix"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/version"
@@ -41,7 +42,7 @@ type Server struct {
 	feeds    *service.Feeds
 	apps     *service.Apps
 	push     Push
-	matrix   MatrixLinker
+	matrix   MatrixBot
 	images   ImageProxy
 	oidc     *oidcClient
 	log      zerolog.Logger
@@ -65,11 +66,17 @@ type ImageProxy interface {
 	URL(raw string, width int) string
 }
 
-// MatrixLinker is the part of the Matrix bot the web server uses: the
-// confirmation page of !login's one-time link.
-type MatrixLinker interface {
+// MatrixBot is the part of the Matrix bot the web server uses: the
+// confirmation page of !login's one-time link, Account › Matrix and
+// Admin › Matrix.
+type MatrixBot interface {
 	PendingLink(ctx context.Context, code string) (matrixUser string, err error)
 	CompleteLink(ctx context.Context, userID int64, code string) (matrixUser string, err error)
+	Overview(ctx context.Context, userID int64) (*matrix.Overview, error)
+	Unlink(ctx context.Context, userID int64, matrixUser string) error
+	UpdateRoom(ctx context.Context, userID int64, roomID string, s matrix.RoomSettings) error
+	RemoveRoom(ctx context.Context, userID int64, roomID string) error
+	Status(ctx context.Context) (*matrix.Status, error)
 }
 
 // Push is the part of push.Notifier the web server uses.
@@ -93,7 +100,7 @@ type Deps struct {
 	// Sample serves the test feed under /sample/; nil when it is off.
 	Sample http.Handler
 	// Matrix is the Matrix bot; nil when it is off.
-	Matrix MatrixLinker
+	Matrix MatrixBot
 }
 
 func New(cfg config.Config, d Deps, log zerolog.Logger) *Server {
@@ -200,6 +207,10 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin", s.requireAdmin(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/users", http.StatusSeeOther)
 	}))
+	mux.HandleFunc("GET /account/matrix", s.requireUser(s.handleAccountMatrix))
+	mux.HandleFunc("POST /account/matrix/unlink", s.requireUser(s.handleMatrixUnlink))
+	mux.HandleFunc("POST /account/matrix/room", s.requireUser(s.handleMatrixRoom))
+	mux.HandleFunc("GET /admin/matrix", s.requireAdmin(s.handleAdminMatrix))
 	mux.HandleFunc("GET /admin/users", s.requireAdmin(s.handleAdminUsers))
 	mux.HandleFunc("POST /admin/users/{id}/{action}", s.requireAdmin(s.handleAdminUserAction))
 	mux.HandleFunc("GET /admin/settings", s.requireAdmin(s.handleAdminSettings))

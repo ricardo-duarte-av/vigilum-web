@@ -30,6 +30,7 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, status in
 	d.Now = time.Now().UnixMilli()
 	d.SSOEnabled = s.oidc != nil
 	d.SSOLabel = s.cfg.OIDC.ButtonLabel
+	d.Matrix = s.matrix != nil
 	s.render(w, r, status, views.AccountPage(s.shell(w, r, "Account"), d))
 }
 

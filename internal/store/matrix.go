@@ -334,3 +334,16 @@ func (s *Store) MatrixPostItem(ctx context.Context, roomID, eventID string) (int
 	}
 	return itemID, err
 }
+
+// MatrixCounts sums up the bot's use, for admins.
+type MatrixCounts struct {
+	Users, Links, Rooms, Posts int
+}
+
+// CountMatrix counts linked users and accounts, rooms and posts.
+func (s *Store) CountMatrix(ctx context.Context) (MatrixCounts, error) {
+	var c MatrixCounts
+	err := s.DB.QueryRow(ctx, `SELECT (SELECT COUNT(DISTINCT user_id) FROM matrix_links), (SELECT COUNT(*) FROM matrix_links),
+		(SELECT COUNT(*) FROM matrix_rooms), (SELECT COUNT(*) FROM matrix_posts)`).Scan(&c.Users, &c.Links, &c.Rooms, &c.Posts)
+	return c, err
+}

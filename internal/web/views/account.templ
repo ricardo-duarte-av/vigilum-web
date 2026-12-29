@@ -14,6 +14,7 @@ type AccountData struct {
 	PasswordErr string
 	Apps        []*store.Grant
 	Now         int64
+	Matrix      bool // the server runs a Matrix bot
 }
 
 templ AccountPage(s Shell, d AccountData) {
@@ -100,6 +101,13 @@ templ AccountPage(s Shell, d AccountData) {
 				</ul>
 			}
 		</section>
+		if d.Matrix {
+			<section class="card">
+				<h2>Matrix</h2>
+				<p class="hint">Get your new articles in Matrix rooms, and choose what each room gets.</p>
+				<a class="button tonal" href="/account/matrix">Matrix settings</a>
+			</section>
+		}
 		<section class="card">
 			<h2>Sessions</h2>
 			<p class="hint">Signs out other browsers. Apps are listed above and signed out separately.</p>
@@ -120,6 +128,7 @@ templ AdminNav(active string) {
 	<nav class="tabs">
 		<a href="/admin/users" class={ templ.KV("active", active == "users") }>Users</a>
 		<a href="/admin/settings" class={ templ.KV("active", active == "settings") }>Registration &amp; invites</a>
+		<a href="/admin/matrix" class={ templ.KV("active", active == "matrix") }>Matrix</a>
 	</nav>
 }
 

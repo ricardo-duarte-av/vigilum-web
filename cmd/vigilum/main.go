@@ -333,7 +333,7 @@ func newNotifier(ctx context.Context, cfg config.Config, st *store.Store, images
 }
 
 // matrixLinker keeps a nil bot a nil interface for the web server.
-func matrixLinker(bot *matrix.Bot) web.MatrixLinker {
+func matrixLinker(bot *matrix.Bot) web.MatrixBot {
 	if bot == nil {
 		return nil
 	}

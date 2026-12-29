@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ricardo-duarte-av/vigilum-web/internal/matrix"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/service"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
 )
@@ -168,4 +169,26 @@ func pushLabel(kind string) string {
 		return "Notifications: UnifiedPush"
 	}
 	return "No push notifications"
+}
+
+func id64(id int64) string { return strconv.FormatInt(id, 10) }
+
+// digestOver is the number shown in a room's digest field.
+func digestOver(over int) string {
+	if over <= 0 {
+		return strconv.Itoa(store.DefaultDigestOver)
+	}
+	return strconv.Itoa(over)
+}
+
+// roomFeedsSummary says what a room gets, in a few words.
+func roomFeedsSummary(r *matrix.RoomView) string {
+	s := "all"
+	if r.Limited() {
+		s = "only " + strconv.Itoa(len(r.Feeds)) + " feeds and " + strconv.Itoa(len(r.Folders)) + " folders"
+	}
+	if len(r.Mutes) > 0 {
+		s += ", " + strconv.Itoa(len(r.Mutes)) + " muted"
+	}
+	return s
 }

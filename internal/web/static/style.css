@@ -242,3 +242,4 @@ form.stack > button.text { min-height: 3rem; }
   .article h1 { font-size: 1.5rem; }
   main { padding: 1rem .6rem 3rem; }
 }
+.indent { display: inline-block; width: 1.25rem; }

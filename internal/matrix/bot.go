@@ -46,8 +46,9 @@ type Bot struct {
 	proc   *commands.Processor[*Bot]
 	cmds   []command
 
-	ready  atomic.Bool
-	logins loginLimiter
+	ready   atomic.Bool
+	lastErr atomic.Pointer[startError]
+	logins  loginLimiter
 
 	// Rooms joined on invite and not yet greeted: the greeting waits for
 	// the join to come back in sync, with the room's state (encryption).
@@ -103,6 +104,7 @@ func (b *Bot) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		b.lastErr.Store(&startError{msg: err.Error(), at: time.Now()})
 		b.log.Error().Err(err).Dur("retry_in", delay).Msg("Matrix bot failed to start")
 		if !sleep(ctx, delay) {
 			return
@@ -114,6 +116,7 @@ func (b *Bot) Run(ctx context.Context) {
 			b.log.Warn().Err(err).Msg("Closing the Matrix crypto store failed")
 		}
 	}()
+	b.lastErr.Store(nil)
 	b.ready.Store(true)
 	defer b.ready.Store(false)
 	b.log.Info().Stringer("user_id", b.cli.UserID).Stringer("device_id", b.cli.DeviceID).Msg("Matrix bot is running")

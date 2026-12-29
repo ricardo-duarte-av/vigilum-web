@@ -2,7 +2,7 @@
 
 Self-hosted RSS reader: web UI, REST API for the
 [Android app](https://github.com/ricardo-duarte-av/vigilum-android), push
-notifications and (later) a Matrix bot. One Go binary; Postgres or SQLite.
+notifications and a Matrix bot. One Go binary; Postgres or SQLite.
 
 Status: early development. See [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -164,8 +164,59 @@ notification without contacting the article's site.
   UnifiedPush or polling instead.
 - Without either, the app polls (every 15 minutes at most).
 
+When an article that was pushed is read anywhere else (the web, another
+device, Matrix), its notification is removed from the devices.
+
 Admin alerts (failing feeds, push configuration errors) are emailed to
 `VIGILUM_ADMIN_EMAIL` when SMTP is set up.
+
+## Matrix bot
+
+Vigilum can post your new articles to Matrix rooms, end-to-end encrypted.
+It uses a plain Matrix account that you create on your homeserver; set
+`VIGILUM_MATRIX_HOMESERVER`, `VIGILUM_MATRIX_USER_ID` and
+`VIGILUM_MATRIX_PASSWORD` (see [.env.sample](.env.sample)). The bot logs in
+at every start keeping one device, and verifies that device with
+cross-signing; the recovery key is kept in the database and shown under
+*Admin → Matrix*, with the bot's state.
+
+Only people with a Vigilum account can use it:
+
+1. Start a direct chat with the bot and send `!login`. It answers with a
+   one-time link (10 minutes); open it, sign in to Vigilum and confirm. The
+   chat now gets your articles.
+2. `!login` in any other room makes that room get them too. Others in the
+   room see your articles, and the bot says so.
+3. Give the bot power level 50 (Moderator) in the room, so it can publish its
+   commands for clients that support them; it complains until it has it.
+
+New articles are batched for a few seconds, then posted one message each
+(with the full-size image, a thumbnail and a blurhash), or as one digest
+when more than 15 arrive at once. Articles you read, or star, anywhere are
+updated in the room.
+
+| Command | What it does |
+|---|---|
+| `!help` | Everything below |
+| `!login`, `!logout`, `!status` | Link or unlink your Matrix account; what this room gets |
+| `!feeds` | Your feeds and folders, numbered, with what this room gets |
+| `!only <feeds or folders…>`, `!all` | Limit the room to some feeds and folders, or not |
+| `!mute [feed]`, `!unmute <feed>`, `!mutes` | Never post a feed here (or the feed of the article you reply to) |
+| `!add <url>` | Subscribe to a feed |
+| `!pause`, `!resume` | Stop and restart posting here |
+| `!digest [number\|always\|never\|default]` | When articles arrive as one digest |
+| `!quiet [on\|off]` | Post as notices, which don't notify |
+| `!reactions [on\|off]` | Add ✅ ⭐ 🔕 under each article, to tap |
+| `!read`, `!unread`, `!star`, `!unstar` | Reply to an article to mark it |
+
+Reacting to an article with ✅, ⭐ or 🔕 marks it read, stars it or mutes
+its feed in the room. In clients that support them, the commands are also
+offered as `/` commands
+([MSC4391](https://github.com/Gnuxie/matrix-doc/blob/gnuxie/simplified-in-room-bot-commands/proposals/4391-simplified-in-room-bot-commands.md)),
+and articles carry buttons
+([MSC4604](https://github.com/beeper/matrix-spec-proposals/blob/buttons-in-messages/proposals/4604-buttons-in-messages.md)).
+Each room's settings, and your linked accounts, are also on the web under
+*Account → Matrix settings*.
 
 ## Configuration
 

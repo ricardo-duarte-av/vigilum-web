@@ -3,8 +3,11 @@ package web
 import (
 	"errors"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/ricardo-duarte-av/vigilum-web/internal/matrix"
+	"github.com/ricardo-duarte-av/vigilum-web/internal/store"
 	"github.com/ricardo-duarte-av/vigilum-web/internal/web/views"
 )
 
@@ -53,4 +56,102 @@ func (s *Server) matrixLinkError(w http.ResponseWriter, r *http.Request, err err
 		return
 	}
 	s.serverError(w, r, err)
+}
+
+// GET /account/matrix: the user's linked Matrix accounts and RSS rooms.
+func (s *Server) handleAccountMatrix(w http.ResponseWriter, r *http.Request) {
+	d := views.AccountMatrixData{Enabled: s.matrix != nil}
+	if s.matrix != nil {
+		o, err := s.matrix.Overview(r.Context(), currentUser(r).ID)
+		if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		d.Overview = o
+	}
+	s.render(w, r, http.StatusOK, views.AccountMatrixPage(s.shell(w, r, "Matrix"), d))
+}
+
+// POST /account/matrix/unlink
+func (s *Server) handleMatrixUnlink(w http.ResponseWriter, r *http.Request) {
+	if s.matrix == nil {
+		s.notFound(w, r)
+		return
+	}
+	who := r.PostFormValue("matrix_user")
+	s.afterMatrix(w, r, s.matrix.Unlink(r.Context(), currentUser(r).ID, who), who+" is unlinked: its rooms no longer get your articles.")
+}
+
+// POST /account/matrix/room: save a room's settings, or remove it.
+func (s *Server) handleMatrixRoom(w http.ResponseWriter, r *http.Request) {
+	if s.matrix == nil {
+		s.notFound(w, r)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Bad form", http.StatusBadRequest)
+		return
+	}
+	ctx, user, room := r.Context(), currentUser(r), r.PostForm.Get("room")
+	if r.PostForm.Get("action") == "remove" {
+		s.afterMatrix(w, r, s.matrix.RemoveRoom(ctx, user.ID, room), "The bot stopped posting there, and left the room.")
+		return
+	}
+	settings := matrix.RoomSettings{
+		Paused:    r.PostForm.Get("paused") != "",
+		Quiet:     r.PostForm.Get("quiet") != "",
+		Reactions: r.PostForm.Get("reactions") != "",
+		Mutes:     formIDs(r.PostForm["mute"]),
+	}
+	switch r.PostForm.Get("digest_mode") {
+	case "always":
+		settings.DigestOver = 0
+	case "never":
+		settings.DigestOver = store.DigestNever
+	default:
+		n, err := strconv.Atoi(r.PostForm.Get("digest_over"))
+		if err != nil || n < 1 {
+			n = store.DefaultDigestOver
+		}
+		settings.DigestOver = n
+	}
+	if r.PostForm.Get("sources") == "only" {
+		settings.Feeds, settings.Folders = formIDs(r.PostForm["feed"]), formIDs(r.PostForm["folder"])
+	}
+	s.afterMatrix(w, r, s.matrix.UpdateRoom(ctx, user.ID, room, settings), "Room settings saved.")
+}
+
+func (s *Server) afterMatrix(w http.ResponseWriter, r *http.Request, err error, ok string) {
+	if errors.Is(err, matrix.ErrNotYours) {
+		s.notFound(w, r)
+		return
+	} else if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.flash(w, ok, false)
+	http.Redirect(w, r, "/account/matrix", http.StatusSeeOther)
+}
+
+func formIDs(values []string) []int64 {
+	var out []int64
+	for _, v := range values {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// GET /admin/matrix: the bot's state.
+func (s *Server) handleAdminMatrix(w http.ResponseWriter, r *http.Request) {
+	var st *matrix.Status
+	if s.matrix != nil {
+		var err error
+		if st, err = s.matrix.Status(r.Context()); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+	}
+	s.render(w, r, http.StatusOK, views.AdminMatrixPage(s.shell(w, r, "Admin · Matrix"), st, time.Now()))
 }

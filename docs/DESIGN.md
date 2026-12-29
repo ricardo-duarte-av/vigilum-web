@@ -2,7 +2,7 @@
 
 Vigilum is a self-hosted RSS reader. `vigilum-web` is a single Go binary that
 serves the web UI, exposes the REST API used by the Android app, fetches feeds,
-sends push notifications and email, and (later) runs the Matrix bot.
+sends push notifications and email, and runs the Matrix bot.
 
 Status: draft, updated 2026-12-28.
 
@@ -506,8 +506,10 @@ the rest of Vigilum.
 Steps: M9.1 bot core (login, E2EE, cross-signing, join, `!help`); M9.2
 linking; M9.3 delivery and digests; M9.4 all commands in both forms (MSC4391
 descriptions, hidden invocations), sources, mutes, room settings, `add`,
-article commands and reactions; M9.5 MSC4604 buttons; M9.6 web settings and
-admin status.
+article commands and reactions; M9.5 MSC4604 buttons and posts edited to the article's state; M9.6 web
+settings (Account → Matrix: linked accounts, each room's settings, feeds
+and mutes, removing a room) and admin status (Admin → Matrix: running,
+device, last start error, counts, the recovery key). All done.
 
 ## 11. Configuration and deployment
 
