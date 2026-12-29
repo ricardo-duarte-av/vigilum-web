@@ -28,12 +28,22 @@ type Feeds struct {
 	fetch Discoverer
 	live  *live.Hub
 	log   zerolog.Logger
+	// OnRead, when set, is told when a user reads articles (to dismiss
+	// their notifications on other devices).
+	OnRead func(userID int64)
 }
 
 // SetLive makes changes known to the user's open pages and apps.
 func (f *Feeds) SetLive(h *live.Hub) { f.live = h }
 
 // changed tells the user's listeners about a change, if err is nil.
+// read tells OnRead that the user read articles.
+func (f *Feeds) read(u *store.User) {
+	if f.OnRead != nil {
+		f.OnRead(u.ID)
+	}
+}
+
 func (f *Feeds) changed(u *store.User, err error) error {
 	if err == nil {
 		f.live.Publish(u.ID, live.Changed)
@@ -280,12 +290,17 @@ func (f *Feeds) Open(ctx context.Context, u *store.User, itemID int64) (*store.E
 		}
 		e.ReadAt = time.Now()
 		_ = f.changed(u, nil)
+		f.read(u)
 	}
 	return e, nil
 }
 
 func (f *Feeds) SetRead(ctx context.Context, u *store.User, itemIDs []int64, read bool) error {
-	return f.changed(u, f.store.SetRead(ctx, u.ID, itemIDs, read))
+	err := f.changed(u, f.store.SetRead(ctx, u.ID, itemIDs, read))
+	if err == nil && read {
+		f.read(u)
+	}
+	return err
 }
 
 func (f *Feeds) SetStarred(ctx context.Context, u *store.User, itemID int64, starred bool) error {
@@ -299,6 +314,9 @@ func (f *Feeds) MarkAllRead(ctx context.Context, u *store.User, filter store.Ent
 	n, err := f.store.MarkAllRead(ctx, u.ID, filter)
 	if n > 0 {
 		_ = f.changed(u, err)
+		if err == nil {
+			f.read(u)
+		}
 	}
 	return n, err
 }

@@ -19,10 +19,14 @@ import (
 // change the ?w= width. URL is the article's own address, opened only when
 // the user asks.
 type Payload struct {
-	// Type is "entries" (new articles), "sync" (fetch changes) or "test".
+	// Type is "entries" (new articles), "dismiss" (articles read
+	// elsewhere: remove their notifications), "sync" (fetch changes) or
+	// "test".
 	Type    string         `json:"type"`
 	Total   int            `json:"total,omitempty"`
 	Entries []PayloadEntry `json:"entries,omitempty"`
+	// IDs are the articles a "dismiss" is about.
+	IDs []int64 `json:"ids,omitempty"`
 }
 
 type PayloadEntry struct {
@@ -39,12 +43,14 @@ type PayloadEntry struct {
 const (
 	// maxPayload keeps the encrypted, base64-encoded FCM data message
 	// under FCM's 4 KB limit (UnifiedPush's limit is larger).
-	maxPayload      = 2800
-	maxEntries      = 3
-	maxTitleRunes   = 200
-	imageWidth      = 640
-	iconWidth       = 160
-	defaultWindow   = time.Minute
+	maxPayload    = 2800
+	maxEntries    = 3
+	maxTitleRunes = 200
+	imageWidth    = 640
+	iconWidth     = 160
+	defaultWindow = 5 * time.Second
+	// maxDismissIDs keeps a "dismiss" payload well under maxPayload.
+	maxDismissIDs   = 200
 	dropAfterErrors = 50
 )
 
@@ -70,13 +76,15 @@ type Notifier struct {
 	mu      sync.Mutex
 	ctx     context.Context
 	pending map[int64]map[int64]bool
+	// reads are users whose reads are waiting to be checked for dismissals.
+	reads map[int64]bool
 }
 
 // NewNotifier returns a notifier; fcm and up may be nil when unavailable.
 func NewNotifier(st *store.Store, fcm *FCM, up *UnifiedPush, images Images, log zerolog.Logger) *Notifier {
 	return &Notifier{
 		store: st, fcm: fcm, up: up, images: images, Window: defaultWindow,
-		log: log.With().Str("component", "push").Logger(), pending: map[int64]map[int64]bool{}, ctx: context.Background(),
+		log: log.With().Str("component", "push").Logger(), pending: map[int64]map[int64]bool{}, reads: map[int64]bool{}, ctx: context.Background(),
 	}
 }
 
@@ -153,11 +161,21 @@ func (n *Notifier) flush(userID int64) {
 	if err != nil || len(devices) == 0 {
 		return
 	}
-	body := n.BuildPayload(entries)
+	p, body := n.buildPayload(entries)
 	sent := 0
 	for _, d := range devices {
 		if n.sendTo(ctx, d, body, UrgencyHigh) == nil {
 			sent++
+		}
+	}
+	if sent > 0 {
+		// The ones with a notification of their own, to dismiss later.
+		ids := make([]int64, len(p.Entries))
+		for i, e := range p.Entries {
+			ids[i] = e.ID
+		}
+		if err := n.store.AddPushSent(ctx, userID, ids, time.Now()); err != nil {
+			n.log.Warn().Err(err).Msg("Recording pushed articles failed")
 		}
 	}
 	n.log.Info().Int64("user_id", userID).Int("articles", len(entries)).Int("devices", len(devices)).Int("delivered", sent).Msg("Push sent")
@@ -166,6 +184,11 @@ func (n *Notifier) flush(userID int64) {
 // BuildPayload makes an "entries" payload for the newest entries that fits
 // the size limit: article URLs go first, then entries, then title length.
 func (n *Notifier) BuildPayload(entries []*store.Entry) []byte {
+	_, body := n.buildPayload(entries)
+	return body
+}
+
+func (n *Notifier) buildPayload(entries []*store.Entry) (Payload, []byte) {
 	p := Payload{Type: "entries", Total: len(entries)}
 	for _, e := range entries[:min(len(entries), maxEntries)] {
 		pe := PayloadEntry{ID: e.ID, FeedID: e.FeedID, Feed: e.FeedTitle, Title: e.Title, URL: e.URL, Published: e.PublishedAt.UnixMilli()}
@@ -205,7 +228,52 @@ func (n *Notifier) BuildPayload(entries []*store.Entry) []byte {
 		p.Entries[0] = PayloadEntry{ID: e.ID, FeedID: e.FeedID, Title: string([]rune(e.Title)[:min(80, utf8.RuneCountInString(e.Title))]), Published: e.Published}
 		body, _ = json.Marshal(p)
 	}
-	return body
+	return p, body
+}
+
+// ReadChanged is told that a user read articles; after Window, the
+// notifications of pushed articles that are now read are dismissed on the
+// user's devices.
+func (n *Notifier) ReadChanged(userID int64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.reads[userID] {
+		return
+	}
+	n.reads[userID] = true
+	time.AfterFunc(n.Window, func() { n.dismiss(userID) })
+}
+
+func (n *Notifier) dismiss(userID int64) {
+	n.mu.Lock()
+	delete(n.reads, userID)
+	ctx := n.ctx
+	n.mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	ids, err := n.store.TakeReadPushed(ctx, userID, time.Now())
+	if err != nil {
+		n.log.Error().Err(err).Int64("user_id", userID).Msg("Loading read pushed articles failed")
+		return
+	}
+	if len(ids) == 0 {
+		return
+	}
+	devices, err := n.store.UserPushDevices(ctx, userID)
+	if err != nil || len(devices) == 0 {
+		return
+	}
+	for start := 0; start < len(ids); start += maxDismissIDs {
+		body, _ := json.Marshal(Payload{Type: "dismiss", IDs: ids[start:min(len(ids), start+maxDismissIDs)]})
+		for _, d := range devices {
+			// Normal urgency: it can wait until the device is awake anyway.
+			_ = n.sendTo(ctx, d, body, UrgencyNormal)
+		}
+	}
+	n.log.Info().Int64("user_id", userID).Int("articles", len(ids)).Int("devices", len(devices)).Msg("Dismissed notifications of read articles")
 }
 
 // SendTest pushes a "test" payload to one device.

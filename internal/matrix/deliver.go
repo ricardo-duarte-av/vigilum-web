@@ -27,7 +27,7 @@ import (
 const (
 	// defaultWindow batches a user's new articles before posting them; the
 	// same as push, so the phone and Matrix get them together.
-	defaultWindow = time.Minute
+	defaultWindow = 5 * time.Second
 	// digestMax is how many titles a digest lists.
 	digestMax = 30
 	// thumbWidth is the width of the thumbnails sent with article images.

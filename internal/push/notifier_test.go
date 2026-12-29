@@ -297,3 +297,51 @@ func TestPayloadFitsFCM(t *testing.T) {
 		t.Errorf("FCM data %d bytes", l)
 	}
 }
+
+func TestReadPushedArticlesAreDismissed(t *testing.T) {
+	f := newFixture(t)
+	srv := newUPServer(t)
+	n := NewNotifier(f.st, nil, NewUnifiedPush(nil, true, "Vigilum/test"), nil, zerolog.Nop())
+	n.Window = 50 * time.Millisecond
+	go n.Run(t.Context())
+	time.Sleep(10 * time.Millisecond)
+	f.device(t, store.PushUnifiedPush, srv.URL+"/up")
+	wait := func() {
+		t.Helper()
+		select {
+		case <-srv.received:
+		case <-time.After(3 * time.Second):
+			t.Fatal("no push")
+		}
+	}
+
+	ids := f.addItems(t, "a", "b")[f.user.ID]
+	n.NewEntries(t.Context(), map[int64][]int64{f.user.ID: ids})
+	wait()
+
+	// One is read elsewhere: its notification goes, at normal urgency.
+	if err := f.st.SetRead(context.Background(), f.user.ID, ids[:1], true); err != nil {
+		t.Fatal(err)
+	}
+	n.ReadChanged(f.user.ID)
+	n.ReadChanged(f.user.ID) // reads within the window: one dismissal
+	wait()
+	time.Sleep(150 * time.Millisecond)
+	srv.mu.Lock()
+	if len(srv.bodies) != 2 {
+		t.Fatalf("pushes: %d, want 2", len(srv.bodies))
+	}
+	p, h := f.decrypt(t, srv.bodies[1]), srv.headers[1]
+	srv.mu.Unlock()
+	if p.Type != "dismiss" || len(p.IDs) != 1 || p.IDs[0] != ids[0] || h.Get("Urgency") != "normal" {
+		t.Errorf("dismiss: %+v, urgency %q", p, h.Get("Urgency"))
+	}
+
+	// Dismissed once only; nothing else read, nothing sent.
+	n.ReadChanged(f.user.ID)
+	select {
+	case <-srv.received:
+		t.Fatal("dismissed again")
+	case <-time.After(300 * time.Millisecond):
+	}
+}

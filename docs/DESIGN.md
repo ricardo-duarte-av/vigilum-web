@@ -373,6 +373,9 @@ Decrypted, the payload is enough to show a notification without an API call
   signature covers the image URL, not the width: the app may change `w`.
 - `url` is the article on its site; the app opens it only when the user taps
   through. The app never contacts the sites otherwise.
+- `{"type": "dismiss", "ids": [12, 34]}`: those articles were read
+  elsewhere; the app removes their notifications if still shown (and
+  syncs). Sent at normal urgency, up to 200 IDs a payload.
 - Other types: `{"type": "sync"}` (sync when convenient), `{"type": "test"}`.
 
 ### Delivery
@@ -380,7 +383,12 @@ Decrypted, the payload is enough to show a notification without an API call
 - New items found on a feed's later fetches (not the backlog of its first
   fetch) are notified to subscribers with `push` on, for entries still
   unread.
-- Events are batched per user for 1 min, so one fetch cycle sends one push.
+- Events are batched per user for 5 s, so feeds fetched together send one
+  push.
+- The articles a push showed (`push_sent`, kept 7 days) are remembered.
+  Whenever the user reads articles (web, apps, Matrix, mark all read), 5 s
+  later the ones of those that are now read get a `dismiss` push to all the
+  user's devices, and are forgotten.
 - Endpoints that FCM or the distributor report gone (404/410, `UNREGISTERED`)
   are deleted, as are devices after 50 failures in a row. UnifiedPush
   endpoints on private addresses are refused unless
@@ -440,7 +448,7 @@ the rest of Vigilum.
   to link.
 - **The RSS room:** once linked, the room receives that user's new articles:
   new items still unread when the batch goes out (a feed's first fetch never
-  posts); the feeds' "Notify" switch is for push only. They are batched per user for 1 minute (as push),
+  posts); the feeds' "Notify" switch is for push only. They are batched per user for 5 seconds (as push),
   then each room that isn't paused gets one message per article, oldest
   first, or one digest when there are more than 15 (per room: `digest`; up
   to 30 titles grouped by feed, then "…and N more"). An article message is an `m.text` (so it

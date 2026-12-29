@@ -209,6 +209,7 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 	fetch.SetObserver(func(users []int64) { hub.PublishMany(users, live.New) })
 	go fetch.Run(ctx)
 	feeds := service.NewFeeds(st, fetch, log)
+	feeds.OnRead = notifier.ReadChanged
 	if bot != nil {
 		bot.Feeds = feeds
 		go bot.Run(ctx)
