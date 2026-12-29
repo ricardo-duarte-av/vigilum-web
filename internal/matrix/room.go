@@ -88,15 +88,6 @@ func (s *sources) feed(feedID int64) *store.Subscription {
 	return nil
 }
 
-func (s *sources) folderName(id int64) string {
-	for _, f := range s.folders {
-		if f.ID == id {
-			return f.Name
-		}
-	}
-	return ""
-}
-
 // match finds a feed (by its number or name) or, when folders is set, a
 // folder (by name). Exact names win over parts of names.
 func (s *sources) match(token string, folders bool) (feed *store.Subscription, folder *store.Folder, err error) {
