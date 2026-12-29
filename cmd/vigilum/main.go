@@ -182,7 +182,6 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 		}
 		bot = matrix.New(cfg.Matrix, cfg.Server.PublicURL, st, pickleKey, log.With().Str("component", "matrix").Logger())
 		bot.Images = images
-		go bot.Run(ctx)
 	} else {
 		log.Info().Msg("Matrix bot is off (it needs VIGILUM_MATRIX_HOMESERVER, VIGILUM_MATRIX_USER_ID and VIGILUM_MATRIX_PASSWORD)")
 	}
@@ -210,6 +209,10 @@ func serve(ctx context.Context, cfg config.Config, st *store.Store, log zerolog.
 	fetch.SetObserver(func(users []int64) { hub.PublishMany(users, live.New) })
 	go fetch.Run(ctx)
 	feeds := service.NewFeeds(st, fetch, log)
+	if bot != nil {
+		bot.Feeds = feeds
+		go bot.Run(ctx)
+	}
 	feeds.SetLive(hub)
 
 	srv := &http.Server{

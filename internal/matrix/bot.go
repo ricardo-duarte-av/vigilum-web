@@ -44,6 +44,7 @@ type Bot struct {
 	cli    *mautrix.Client
 	crypto *cryptohelper.CryptoHelper
 	proc   *commands.Processor[*Bot]
+	cmds   []command
 
 	ready  atomic.Bool
 	logins loginLimiter
@@ -55,6 +56,8 @@ type Bot struct {
 
 	// Images, when set, adds thumbnails to posted articles.
 	Images Images
+	// Feeds, when set, lets commands subscribe and mark articles.
+	Feeds Feeds
 	// Window batches a user's new articles before posting them.
 	Window time.Duration
 
@@ -112,6 +115,7 @@ func (b *Bot) Run(ctx context.Context) {
 	b.ready.Store(true)
 	defer b.ready.Store(false)
 	b.log.Info().Stringer("user_id", b.cli.UserID).Stringer("device_id", b.cli.DeviceID).Msg("Matrix bot is running")
+	go b.publishAll(ctx)
 
 	delay = 5 * time.Second
 	for {
@@ -171,6 +175,8 @@ func (b *Bot) start(ctx context.Context) error {
 	syncer.OnEventType(event.StateMember, b.onMember)
 	syncer.OnEventType(event.EventMessage, b.onMessage)
 	syncer.OnEventType(event.StatePowerLevels, b.onPowerLevels)
+	syncer.OnEventType(event.EventReaction, b.onReaction)
+	syncer.OnEventType(invocationType, b.onInvocation)
 	return nil
 }
 

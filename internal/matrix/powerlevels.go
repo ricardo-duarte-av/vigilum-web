@@ -80,6 +80,10 @@ func (b *Bot) onPowerLevels(ctx context.Context, evt *event.Event) {
 	}
 }
 
-// roomReady runs when the bot may publish state in an RSS room. Command
-// descriptions (MSC4391) are published here in a later step.
-func (b *Bot) roomReady(ctx context.Context, room id.RoomID) {}
+// roomReady runs when the bot may publish state in an RSS room: it
+// publishes its command descriptions (MSC4391).
+func (b *Bot) roomReady(ctx context.Context, room id.RoomID) {
+	if err := b.publishCommands(ctx, room); err != nil {
+		b.log.Warn().Err(err).Stringer("room_id", room).Msg("Publishing bot commands failed")
+	}
+}

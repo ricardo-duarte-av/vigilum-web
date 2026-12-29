@@ -91,6 +91,17 @@ func (s *Store) DeleteOldDeletions(ctx context.Context, cutoff time.Time) error 
 // PushableEntries returns which of itemIDs are still unread for the user in
 // subscriptions with notifications on, newest first.
 func (s *Store) PushableEntries(ctx context.Context, userID int64, itemIDs []int64) ([]*Entry, error) {
+	return s.newEntries(ctx, "''", " AND s.push_enabled", userID, itemIDs)
+}
+
+// MatrixEntries returns the given items' entries that are still unread and
+// still subscribed to, newest first, with their content (for the Matrix
+// bot, which picks images from it and filters feeds itself).
+func (s *Store) MatrixEntries(ctx context.Context, userID int64, itemIDs []int64) ([]*Entry, error) {
+	return s.newEntries(ctx, "i.content", " AND s.id IS NOT NULL", userID, itemIDs)
+}
+
+func (s *Store) newEntries(ctx context.Context, content, extra string, userID int64, itemIDs []int64) ([]*Entry, error) {
 	if len(itemIDs) == 0 {
 		return nil, nil
 	}
@@ -100,7 +111,7 @@ func (s *Store) PushableEntries(ctx context.Context, userID int64, itemIDs []int
 		args = append(args, id)
 		ph[i] = fmt.Sprintf("$%d", i+2)
 	}
-	q := fmt.Sprintf(entrySelect, "''") + " WHERE e.user_id=$1 AND e.read_at IS NULL AND s.push_enabled AND e.item_id IN (" +
+	q := fmt.Sprintf(entrySelect, content) + " WHERE e.user_id=$1 AND e.read_at IS NULL" + extra + " AND e.item_id IN (" +
 		strings.Join(ph, ",") + ") ORDER BY i.published_at DESC, i.id DESC"
 	rows, err := s.DB.Query(ctx, q, args...)
 	if err != nil {

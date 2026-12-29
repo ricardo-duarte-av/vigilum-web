@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"go.mau.fi/util/dbutil"
 )
 
 // MatrixLinkCode is a one-time code the bot gave a Matrix user, to confirm
@@ -23,7 +25,19 @@ type MatrixRoom struct {
 	MatrixUser string
 	CreatedAt  time.Time
 	Paused     bool
+	// DigestOver: a batch with more articles than this is sent as a digest
+	// (0: always, DigestNever: never).
+	DigestOver int
+	// Quiet rooms get articles as notices, which clients don't notify for.
+	Quiet bool
+	// Reactions: the bot adds reaction shortcuts under each article.
+	Reactions bool
 }
+
+const (
+	DefaultDigestOver = 15
+	DigestNever       = -1
+)
 
 // CreateMatrixLinkCode stores a code, dropping expired ones.
 func (s *Store) CreateMatrixLinkCode(ctx context.Context, c *MatrixLinkCode) error {
@@ -128,37 +142,131 @@ func (s *Store) SetMatrixRoom(ctx context.Context, roomID string, userID int64, 
 	return err
 }
 
-// MatrixRoom returns a room's settings.
-func (s *Store) MatrixRoom(ctx context.Context, roomID string) (*MatrixRoom, error) {
-	r := MatrixRoom{RoomID: roomID}
+const matrixRoomColumns = "room_id, user_id, matrix_user, created_at, paused, digest_over, quiet, reactions"
+
+func scanMatrixRoom(row dbutil.Scannable) (*MatrixRoom, error) {
+	var r MatrixRoom
 	var created int64
-	err := s.DB.QueryRow(ctx, "SELECT user_id, matrix_user, created_at, paused FROM matrix_rooms WHERE room_id=$1", roomID).
-		Scan(&r.UserID, &r.MatrixUser, &created, &r.Paused)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	} else if err != nil {
+	if err := row.Scan(&r.RoomID, &r.UserID, &r.MatrixUser, &created, &r.Paused, &r.DigestOver, &r.Quiet, &r.Reactions); err != nil {
 		return nil, err
 	}
 	r.CreatedAt = msTime(created)
 	return &r, nil
 }
 
+// MatrixRoom returns a room's settings.
+func (s *Store) MatrixRoom(ctx context.Context, roomID string) (*MatrixRoom, error) {
+	r, err := scanMatrixRoom(s.DB.QueryRow(ctx, "SELECT "+matrixRoomColumns+" FROM matrix_rooms WHERE room_id=$1", roomID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return r, err
+}
+
 // MatrixRooms returns a user's RSS rooms.
 func (s *Store) MatrixRooms(ctx context.Context, userID int64) ([]*MatrixRoom, error) {
-	rows, err := s.DB.Query(ctx, "SELECT room_id, matrix_user, created_at, paused FROM matrix_rooms WHERE user_id=$1 ORDER BY created_at", userID)
+	return s.matrixRooms(ctx, "SELECT "+matrixRoomColumns+" FROM matrix_rooms WHERE user_id=$1 ORDER BY created_at", userID)
+}
+
+// AllMatrixRooms returns every RSS room.
+func (s *Store) AllMatrixRooms(ctx context.Context) ([]*MatrixRoom, error) {
+	return s.matrixRooms(ctx, "SELECT "+matrixRoomColumns+" FROM matrix_rooms ORDER BY created_at")
+}
+
+func (s *Store) matrixRooms(ctx context.Context, query string, args ...any) ([]*MatrixRoom, error) {
+	rows, err := s.DB.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer closeRows(rows)
 	var out []*MatrixRoom
 	for rows.Next() {
-		r := MatrixRoom{UserID: userID}
-		var created int64
-		if err := rows.Scan(&r.RoomID, &r.MatrixUser, &created, &r.Paused); err != nil {
+		r, err := scanMatrixRoom(rows)
+		if err != nil {
 			return nil, err
 		}
-		r.CreatedAt = msTime(created)
-		out = append(out, &r)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// UpdateMatrixRoom saves a room's settings (paused, digest, quiet,
+// reactions).
+func (s *Store) UpdateMatrixRoom(ctx context.Context, r *MatrixRoom) error {
+	_, err := s.DB.Exec(ctx, "UPDATE matrix_rooms SET paused=$2, digest_over=$3, quiet=$4, reactions=$5 WHERE room_id=$1",
+		r.RoomID, r.Paused, r.DigestOver, r.Quiet, r.Reactions)
+	return err
+}
+
+// MatrixRoomSources returns the feeds and folders a room is limited to
+// (none: it gets everything).
+func (s *Store) MatrixRoomSources(ctx context.Context, roomID string) (feeds, folders []int64, err error) {
+	if feeds, err = s.ids(ctx, "SELECT feed_id FROM matrix_room_feeds WHERE room_id=$1 ORDER BY feed_id", roomID); err != nil {
+		return nil, nil, err
+	}
+	folders, err = s.ids(ctx, "SELECT folder_id FROM matrix_room_folders WHERE room_id=$1 ORDER BY folder_id", roomID)
+	return feeds, folders, err
+}
+
+// SetMatrixRoomSources limits a room to feeds and folders; none lifts the
+// limit.
+func (s *Store) SetMatrixRoomSources(ctx context.Context, roomID string, feeds, folders []int64) error {
+	return s.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
+		if _, err := s.DB.Exec(ctx, "DELETE FROM matrix_room_feeds WHERE room_id=$1", roomID); err != nil {
+			return err
+		}
+		if _, err := s.DB.Exec(ctx, "DELETE FROM matrix_room_folders WHERE room_id=$1", roomID); err != nil {
+			return err
+		}
+		for _, id := range feeds {
+			if _, err := s.DB.Exec(ctx, "INSERT INTO matrix_room_feeds (room_id, feed_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", roomID, id); err != nil {
+				return err
+			}
+		}
+		for _, id := range folders {
+			if _, err := s.DB.Exec(ctx, "INSERT INTO matrix_room_folders (room_id, folder_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", roomID, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// MatrixMutes returns the feeds muted in a room.
+func (s *Store) MatrixMutes(ctx context.Context, roomID string) ([]int64, error) {
+	return s.ids(ctx, "SELECT feed_id FROM matrix_mutes WHERE room_id=$1 ORDER BY feed_id", roomID)
+}
+
+// SetMatrixMute mutes or unmutes a feed in a room. It reports whether
+// anything changed.
+func (s *Store) SetMatrixMute(ctx context.Context, roomID string, feedID int64, muted bool) (bool, error) {
+	var res sql.Result
+	var err error
+	if muted {
+		res, err = s.DB.Exec(ctx, "INSERT INTO matrix_mutes (room_id, feed_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", roomID, feedID)
+	} else {
+		res, err = s.DB.Exec(ctx, "DELETE FROM matrix_mutes WHERE room_id=$1 AND feed_id=$2", roomID, feedID)
+	}
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func (s *Store) ids(ctx context.Context, query string, args ...any) ([]int64, error) {
+	rows, err := s.DB.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows)
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
 	}
 	return out, rows.Err()
 }

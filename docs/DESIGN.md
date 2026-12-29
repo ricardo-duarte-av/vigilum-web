@@ -114,6 +114,10 @@ holding their state.
   its rooms.
 - `matrix_posts` — which item each posted article message is about (for
   reactions and buttons); dropped with its room.
+- `matrix_room_feeds`, `matrix_room_folders` — the feeds and folders a room
+  is limited to (none: everything); `matrix_mutes` — feeds a room never
+  gets. Room settings (`digest_over`, `quiet`, `reactions`, `paused`) are
+  columns of `matrix_rooms`.
 - `settings` — instance settings editable by admins (registration mode, …).
 
 ## 5. Fetching
@@ -435,11 +439,11 @@ the rest of Vigilum.
   Vigilum account can use it (`!login`, §7); anyone else only gets the way
   to link.
 - **The RSS room:** once linked, the room receives that user's new articles:
-  the same ones push gets (new items, unread, from feeds with "Notify" on; a
-  feed's first fetch never posts). They are batched per user for 2 minutes,
+  new items still unread when the batch goes out (a feed's first fetch never
+  posts); the feeds' "Notify" switch is for push only. They are batched per user for 2 minutes,
   then each room that isn't paused gets one message per article, oldest
-  first, or one digest when there are more than 15 (up to 30 titles grouped
-  by feed, then "…and N more"). An article message is an `m.text` (so it
+  first, or one digest when there are more than 15 (per room: `digest`; up
+  to 30 titles grouped by feed, then "…and N more"). An article message is an `m.text` (so it
   notifies) with the title linked, feed, author and a short excerpt; with
   an image, it is an `m.image` with that text as its caption: the full-size
   image (the content's lead image, or the original a linked thumbnail points
@@ -447,30 +451,48 @@ the rest of Vigilum.
   thumbnail when it has one, and a blurhash of the thumbnail. All of it is
   fetched through the image proxy and uploaded encrypted in encrypted rooms. Messages
   never mention anyone. Articles that arrive while the bot is down are not
-  posted later. Chosen folders/feeds and per-room mutes come with M9.4.
+  posted later. Each room can be limited to some feeds and folders
+  (`only`/`all`), mute feeds (`mute`/`unmute`), pause, and be quiet (articles
+  as `m.notice`, which clients don't notify for).
 - **Power level:** publishing commands (MSC4391) means sending state
   events, which needs the level the room asks for them (usually 50). When a
   room becomes someone's RSS room and the bot's level is too low, it says so
   loudly, mentioning the owner, and checks again whenever the power levels
   change. Typed commands work regardless.
-- **Commands:** plain text (`!help`, `!login`, …) always works. Where clients
-  support [MSC4391][msc4391], the bot publishes a description of each command
-  (`org.matrix.msc4391.command_description` state events) and accepts
-  structured invocations, visible or hidden
-  (`org.matrix.msc4391.command_invocation`).
+- **Commands:** every command exists in both forms at once: typed
+  (`!help`, `!login`, …) and, where clients support [MSC4391][msc4391],
+  structured (`/`). The bot publishes a description of each command, with its
+  parameters, as `org.matrix.msc4391.command_description` state in each RSS
+  room where its power level allows (when a room becomes ready, and at every
+  start, sending only what changed and emptying removed commands). Typed
+  arguments are parsed with the same descriptions, so both forms take the
+  same arguments. Hidden invocations
+  (`org.matrix.msc4391.command_invocation`) run like visible ones. Room
+  commands are only accepted from a Matrix account linked to the room's
+  Vigilum user.
+- **Article commands:** `read`, `unread`, `star`, `unstar` (and `mute`
+  without a feed) act on one article, found from the message whose button
+  was pressed (`m.button_press` / `com.beeper.msc4604.button_press`) or the
+  message replied to, through `matrix_posts`. They take no parameters, so
+  buttons don't make clients prompt.
+- **Reactions:** ✅ ⭐ 🔕 under an article, from the room's owner, mark it
+  read, star it or mute its feed in the room; other reactions are ignored.
+  With `reactions on` the bot adds the three under each new article, to tap
+  (off by default: with buttons they'd repeat them).
 - **Buttons:** article messages carry [MSC4604][msc4604] buttons
-  (`com.beeper.msc4604.buttons`, only for the room's owner): read, star,
-  mute feed, as hidden command invocations. Reactions (✅ ⭐ 🔕) do the same
-  in clients without buttons. Every message has a plain-text body.
+  (`com.beeper.msc4604.buttons`, only for the room's owner) that invoke the
+  article commands as hidden invocations. Clients without support ignore
+  them. Every message has a plain-text body.
 - Appservice mode only if a need appears.
 
 [msc4391]: https://github.com/Gnuxie/matrix-doc/blob/gnuxie/simplified-in-room-bot-commands/proposals/4391-simplified-in-room-bot-commands.md
 [msc4604]: https://github.com/beeper/matrix-spec-proposals/blob/buttons-in-messages/proposals/4604-buttons-in-messages.md
 
 Steps: M9.1 bot core (login, E2EE, cross-signing, join, `!help`); M9.2
-linking; M9.3 delivery and digests; M9.4 commands for sources, mutes, `!add`,
-reactions; M9.5 MSC4391 descriptions and MSC4604 buttons, power-level
-checks; M9.6 web settings and admin status.
+linking; M9.3 delivery and digests; M9.4 all commands in both forms (MSC4391
+descriptions, hidden invocations), sources, mutes, room settings, `add`,
+article commands and reactions; M9.5 MSC4604 buttons; M9.6 web settings and
+admin status.
 
 ## 11. Configuration and deployment
 

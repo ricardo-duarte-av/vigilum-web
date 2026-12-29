@@ -96,7 +96,7 @@ func TestMatrixLinksAndRooms(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.StoreItems(ctx, feed.ID, []*Item{{GUID: "g1", Title: "One", PublishedAt: now, FetchedAt: now, ContentHash: []byte("c")}}); err != nil {
+			if _, err := s.StoreItems(ctx, feed.ID, []*Item{{GUID: "g1", Title: "One", Content: "<p>Body</p>", PublishedAt: now, FetchedAt: now, ContentHash: []byte("c")}}); err != nil {
 				t.Fatal(err)
 			}
 			item, err := s.itemByGUID(ctx, feed.ID, "g1")
@@ -114,6 +114,59 @@ func TestMatrixLinksAndRooms(t *testing.T) {
 			}
 			if _, err := s.MatrixPostItem(ctx, "!other:x", "$e1"); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("post in another room: %v", err)
+			}
+
+			// Room settings, sources and mutes.
+			r, _ := s.MatrixRoom(ctx, "!r:x")
+			if r.DigestOver != DefaultDigestOver || r.Quiet || r.Reactions {
+				t.Fatalf("defaults: %+v", r)
+			}
+			r.Paused, r.DigestOver, r.Quiet, r.Reactions = true, DigestNever, true, true
+			if err := s.UpdateMatrixRoom(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := s.MatrixRoom(ctx, "!r:x"); !got.Paused || got.DigestOver != DigestNever || !got.Quiet || !got.Reactions {
+				t.Fatalf("updated: %+v", got)
+			}
+			folder, err := s.CreateFolder(ctx, bob.ID, "Tech")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetMatrixRoomSources(ctx, "!r:x", []int64{feed.ID}, []int64{folder.ID}); err != nil {
+				t.Fatal(err)
+			}
+			if feeds, folders, err := s.MatrixRoomSources(ctx, "!r:x"); err != nil || len(feeds) != 1 || len(folders) != 1 {
+				t.Fatalf("sources: %v %v %v", feeds, folders, err)
+			}
+			if err := s.SetMatrixRoomSources(ctx, "!r:x", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if feeds, folders, _ := s.MatrixRoomSources(ctx, "!r:x"); len(feeds)+len(folders) != 0 {
+				t.Fatalf("sources after all: %v %v", feeds, folders)
+			}
+			if changed, err := s.SetMatrixMute(ctx, "!r:x", feed.ID, true); err != nil || !changed {
+				t.Fatalf("mute: %v %v", changed, err)
+			}
+			if changed, _ := s.SetMatrixMute(ctx, "!r:x", feed.ID, true); changed {
+				t.Fatal("muting twice changed something")
+			}
+			if mutes, _ := s.MatrixMutes(ctx, "!r:x"); len(mutes) != 1 || mutes[0] != feed.ID {
+				t.Fatalf("mutes: %v", mutes)
+			}
+			if changed, _ := s.SetMatrixMute(ctx, "!r:x", feed.ID, false); !changed {
+				t.Fatal("unmute changed nothing")
+			}
+
+			// Matrix gets new unread entries with content, whatever Notify says.
+			sub := &Subscription{UserID: bob.ID, FeedID: feed.ID, PushEnabled: false}
+			if err := s.Subscribe(ctx, sub); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := s.MatrixEntries(ctx, bob.ID, []int64{item}); err != nil || len(got) != 1 || got[0].Content != "<p>Body</p>" {
+				t.Fatalf("matrix entries: %v %v", got, err)
+			}
+			if got, _ := s.PushableEntries(ctx, bob.ID, []int64{item}); len(got) != 0 {
+				t.Fatalf("push entries with Notify off: %v", got)
 			}
 			if err := s.UnlinkMatrix(ctx, "@a:x"); err != nil {
 				t.Fatal(err)

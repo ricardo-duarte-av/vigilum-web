@@ -10,6 +10,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,9 +27,6 @@ import (
 const (
 	// defaultWindow batches a user's new articles before posting them.
 	defaultWindow = 2 * time.Minute
-	// digestOver: a batch with more articles than this is sent as one
-	// digest message instead of one message per article.
-	digestOver = 15
 	// digestMax is how many titles a digest lists.
 	digestMax = 30
 	// thumbWidth is the width of the thumbnails sent with article images.
@@ -101,8 +99,7 @@ func (b *Bot) flush(userID int64) {
 	for id := range ids {
 		list = append(list, id)
 	}
-	// Same choice as push: unread, from feeds with notifications on.
-	entries, err := b.st.PushableEntries(ctx, userID, list)
+	entries, err := b.st.MatrixEntries(ctx, userID, list)
 	if err != nil {
 		log.Error().Err(err).Msg("Loading articles to post failed")
 		return
@@ -114,27 +111,78 @@ func (b *Bot) flush(userID int64) {
 	for i, j := 0, len(entries)-1; i < j; i, j = i+1, j-1 {
 		entries[i], entries[j] = entries[j], entries[i]
 	}
+	subs, err := b.st.ListSubscriptions(ctx, userID)
+	if err != nil {
+		log.Error().Err(err).Msg("Loading subscriptions failed")
+		return
+	}
+	folderOf := map[int64]int64{}
+	for _, s := range subs {
+		folderOf[s.FeedID] = s.FolderID
+	}
 	for _, r := range active {
 		room := id.RoomID(r.RoomID)
-		if len(entries) > digestOver {
-			b.sendDigest(ctx, room, entries)
+		mine, err := b.roomEntries(ctx, r, entries, folderOf)
+		if err != nil {
+			log.Error().Err(err).Stringer("room_id", room).Msg("Loading a room's feeds failed")
+			continue
+		}
+		if len(mine) == 0 {
+			continue
+		}
+		asDigest := r.DigestOver != store.DigestNever && len(mine) > r.DigestOver
+		if asDigest {
+			b.sendDigest(ctx, r, mine)
 		} else {
-			for _, e := range entries {
-				b.sendArticle(ctx, room, e)
+			for _, e := range mine {
+				b.sendArticle(ctx, r, e)
 			}
 		}
-		log.Info().Stringer("room_id", room).Int("articles", len(entries)).Bool("digest", len(entries) > digestOver).Msg("Posted new articles to Matrix")
+		log.Info().Stringer("room_id", room).Int("articles", len(mine)).Bool("digest", asDigest).Msg("Posted new articles to Matrix")
 	}
+}
+
+// roomEntries keeps the entries a room gets: from its chosen feeds and
+// folders (all when none are chosen), minus its muted feeds.
+func (b *Bot) roomEntries(ctx context.Context, r *store.MatrixRoom, entries []*store.Entry, folderOf map[int64]int64) ([]*store.Entry, error) {
+	feeds, folders, err := b.st.MatrixRoomSources(ctx, r.RoomID)
+	if err != nil {
+		return nil, err
+	}
+	mutes, err := b.st.MatrixMutes(ctx, r.RoomID)
+	if err != nil {
+		return nil, err
+	}
+	return filterEntries(entries, feeds, folders, mutes, folderOf), nil
+}
+
+func filterEntries(entries []*store.Entry, feeds, folders, mutes []int64, folderOf map[int64]int64) []*store.Entry {
+	limited := len(feeds)+len(folders) > 0
+	var out []*store.Entry
+	for _, e := range entries {
+		if slices.Contains(mutes, e.FeedID) {
+			continue
+		}
+		if limited && !slices.Contains(feeds, e.FeedID) && !slices.Contains(folders, folderOf[e.FeedID]) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // sendArticle posts one article: its image with the title, feed and
 // excerpt as caption, or the text alone when there is no usable image.
-func (b *Bot) sendArticle(ctx context.Context, room id.RoomID, e *store.Entry) {
+func (b *Bot) sendArticle(ctx context.Context, r *store.MatrixRoom, e *store.Entry) {
+	room := id.RoomID(r.RoomID)
 	content := articleContent(e)
 	if b.Images != nil {
 		if err := b.attachImage(ctx, room, content, e); err != nil {
 			b.log.Debug().Err(err).Int64("item_id", e.ID).Msg("Posting the article without its image")
 		}
+	}
+	if r.Quiet && content.MsgType == event.MsgText {
+		content.MsgType = event.MsgNotice
 	}
 	resp, err := b.cli.SendMessageEvent(ctx, room, event.EventMessage, content)
 	if err != nil {
@@ -143,6 +191,9 @@ func (b *Bot) sendArticle(ctx context.Context, room id.RoomID, e *store.Entry) {
 	}
 	if err := b.st.AddMatrixPost(ctx, room.String(), resp.EventID.String(), e.ID); err != nil {
 		b.log.Warn().Err(err).Msg("Recording a Matrix post failed")
+	}
+	if r.Reactions {
+		b.addReactions(ctx, room, resp.EventID)
 	}
 	pause(ctx)
 }
@@ -301,8 +352,13 @@ func (b *Bot) upload(ctx context.Context, data []byte, ctype string, encrypted b
 var imageExts = map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp"}
 
 // sendDigest posts many articles as one message: titles grouped by feed.
-func (b *Bot) sendDigest(ctx context.Context, room id.RoomID, entries []*store.Entry) {
-	if _, err := b.cli.SendMessageEvent(ctx, room, event.EventMessage, digestContent(entries, b.publicURL)); err != nil {
+func (b *Bot) sendDigest(ctx context.Context, r *store.MatrixRoom, entries []*store.Entry) {
+	room := id.RoomID(r.RoomID)
+	content := digestContent(entries, b.publicURL)
+	if r.Quiet {
+		content.MsgType = event.MsgNotice
+	}
+	if _, err := b.cli.SendMessageEvent(ctx, room, event.EventMessage, content); err != nil {
 		b.log.Warn().Err(err).Stringer("room_id", room).Msg("Posting a digest failed")
 	}
 	pause(ctx)

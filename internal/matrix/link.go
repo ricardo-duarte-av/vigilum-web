@@ -148,7 +148,7 @@ func (b *Bot) makeRSSRoom(ctx context.Context, room id.RoomID, userID int64, own
 // announceRoom tells a new RSS room it is one, warns when others will see
 // the articles, and checks the bot may publish its commands.
 func (b *Bot) announceRoom(ctx context.Context, room id.RoomID, owner id.UserID) {
-	msg := "✅ **Linked.** This room now gets your new Vigilum articles, from the feeds you have notifications on: one message each, or a digest when many arrive at once. Send `!help` to see what you can do here."
+	msg := "✅ **Linked.** This room now gets your new Vigilum articles: one message each, or a digest when many arrive at once. `!feeds`, `!only` and `!mute` choose which; `!help` shows the rest."
 	if members, err := b.cli.JoinedMembers(ctx, room); err == nil && len(members.Joined) > 2 {
 		msg += fmt.Sprintf("\n\n👀 Heads-up: everyone in this room (%d people besides me) will see your articles.", len(members.Joined)-1)
 	}
@@ -200,6 +200,28 @@ func (b *Bot) cmdStatus(ce *commands.Event[*Bot]) {
 			state = "is paused for"
 		}
 		lines = append(lines, fmt.Sprintf("- This room %s the articles of %s's Vigilum account.", state, room.MatrixUser))
+		feeds, folders, err := b.st.MatrixRoomSources(ctx, room.RoomID)
+		if err != nil {
+			b.fail(ce, err)
+			return
+		}
+		mutes, err := b.st.MatrixMutes(ctx, room.RoomID)
+		if err != nil {
+			b.fail(ce, err)
+			return
+		}
+		if len(feeds)+len(folders) == 0 {
+			lines = append(lines, fmt.Sprintf("- Feeds: all of them, %d muted (`!feeds`).", len(mutes)))
+		} else {
+			lines = append(lines, fmt.Sprintf("- Feeds: only %d feeds and %d folders, %d muted (`!feeds`).", len(feeds), len(folders), len(mutes)))
+		}
+		lines = append(lines, "- "+digestText(room.DigestOver))
+		if room.Quiet {
+			lines = append(lines, "- Quiet: articles arrive as notices.")
+		}
+		if room.Reactions {
+			lines = append(lines, "- I add ✅ ⭐ 🔕 under each article.")
+		}
 		if have, need, err := b.powerLevels(ctx, roomID); err == nil && have < need {
 			lines = append(lines, fmt.Sprintf("- ⚠️ My power level here is %d; I need %d to show my commands in your client.", have, need))
 		}
