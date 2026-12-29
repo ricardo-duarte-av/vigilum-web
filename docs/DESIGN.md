@@ -438,7 +438,7 @@ the rest of Vigilum.
   the same ones push gets (new items, unread, from feeds with "Notify" on; a
   feed's first fetch never posts). They are batched per user for 2 minutes,
   then each room that isn't paused gets one message per article, oldest
-  first, or one digest when there are more than 5 (up to 30 titles grouped
+  first, or one digest when there are more than 15 (up to 30 titles grouped
   by feed, then "…and N more"). An article message is an `m.text` (so it
   notifies) with the title linked, feed, author and a short excerpt; with
   an image, it is an `m.image` (the proxy's 800 px thumbnail, uploaded

@@ -28,7 +28,7 @@ const (
 	defaultWindow = 2 * time.Minute
 	// digestOver: a batch with more articles than this is sent as one
 	// digest message instead of one message per article.
-	digestOver = 5
+	digestOver = 15
 	// digestMax is how many titles a digest lists.
 	digestMax = 30
 	// imageWidth is the width of the thumbnails posted with articles.
