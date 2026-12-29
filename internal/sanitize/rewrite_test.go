@@ -46,3 +46,20 @@ func TestImageSources(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+func TestRewriteImageLinks(t *testing.T) {
+	fn := func(raw string, w int) string {
+		if !strings.HasPrefix(raw, "https://") {
+			return ""
+		}
+		return fmt.Sprintf("/img/%s?w=%d", strings.TrimPrefix(raw, "https://"), w)
+	}
+	got := RewriteImages(`<a href="https://w.example/full/a.JPG?x=1" data-image="https://evil.example/">full</a>`+
+		`<a href="https://w.example/page">page</a><a href="ftp://x/a.png">ftp</a>`, fn)
+	if !strings.Contains(got, `<a href="https://w.example/full/a.JPG?x=1" data-image="/img/w.example/full/a.JPG?x=1?w=0">`) {
+		t.Errorf("image link: %s", got)
+	}
+	if strings.Contains(got, "evil") || strings.Count(got, "data-image") != 1 {
+		t.Errorf("other links: %s", got)
+	}
+}

@@ -2,6 +2,8 @@ package sanitize
 
 import (
 	"bytes"
+	"net/url"
+	"path"
 	"strconv"
 	"strings"
 
@@ -58,6 +60,15 @@ func RewriteImages(content string, fn ImageURLFunc) string {
 			}
 		case "video":
 			changed = rewriteAttrs(tok.Attr, fn, "poster")
+		case "a":
+			// A link to an image file also carries it through the proxy, so
+			// readers can show it themselves when no app takes the link.
+			if href := attrVal(tok.Attr, "href"); isImageFile(href) {
+				if v := fn(href, 0); v != "" {
+					tok.Attr = append(withoutAttr(tok.Attr, "data-image"), html.Attribute{Key: "data-image", Val: v})
+					changed = true
+				}
+			}
 		}
 		if changed {
 			out.WriteString(tok.String())
@@ -65,6 +76,38 @@ func RewriteImages(content string, fn ImageURLFunc) string {
 			out.Write(raw)
 		}
 	}
+}
+
+func attrVal(attrs []html.Attribute, name string) string {
+	for _, a := range attrs {
+		if a.Key == name && a.Namespace == "" {
+			return a.Val
+		}
+	}
+	return ""
+}
+
+func withoutAttr(attrs []html.Attribute, name string) []html.Attribute {
+	out := attrs[:0]
+	for _, a := range attrs {
+		if a.Key != name {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// isImageFile reports whether an http(s) URL's path names an image file.
+func isImageFile(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	switch strings.ToLower(path.Ext(u.Path)) {
+	case ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp":
+		return true
+	}
+	return false
 }
 
 func rewriteAttrs(attrs []html.Attribute, fn ImageURLFunc, names ...string) bool {

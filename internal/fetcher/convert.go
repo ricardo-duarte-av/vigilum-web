@@ -74,9 +74,12 @@ func convertItem(f *gofeed.Feed, it *gofeed.Item, base *url.URL, now time.Time) 
 		author = it.DublinCoreExt.Creator[0]
 	}
 
+	// The list image: a thumbnail the feed offers comes before a full-size
+	// image enclosure; the reader shows the full one from the article.
 	var enclosures []store.Enclosure
-	image := ""
-	if it.Image != nil {
+	// (gofeed fills it.Image from an image enclosure too, so after.)
+	image := resolve(itemBase, mediaThumbnail(it.Extensions))
+	if image == "" && it.Image != nil {
 		image = resolve(itemBase, it.Image.URL)
 	}
 	for _, e := range it.Enclosures {
@@ -124,6 +127,32 @@ func convertItem(f *gofeed.Feed, it *gofeed.Item, base *url.URL, now time.Time) 
 		GUID: guid, URL: link, Title: title, Author: author, Content: clean.HTML, Summary: summary,
 		ImageURL: image, Enclosures: string(encJSON), PublishedAt: published, FetchedAt: now, ContentHash: hash[:],
 	}
+}
+
+// mediaThumbnail finds a media:thumbnail, at the item's level or inside a
+// media:content or media:group.
+func mediaThumbnail(exts ext.Extensions) string {
+	media := exts["media"]
+	if media == nil {
+		return ""
+	}
+	var find func(m map[string][]ext.Extension) string
+	find = func(m map[string][]ext.Extension) string {
+		for _, t := range m["thumbnail"] {
+			if u := t.Attrs["url"]; u != "" {
+				return u
+			}
+		}
+		for _, k := range []string{"content", "group"} {
+			for _, c := range m[k] {
+				if u := find(c.Children); u != "" {
+					return u
+				}
+			}
+		}
+		return ""
+	}
+	return find(media)
 }
 
 // mediaImage finds an image in Media RSS extensions (media:thumbnail,
