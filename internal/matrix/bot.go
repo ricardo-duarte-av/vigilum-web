@@ -63,7 +63,9 @@ type Bot struct {
 
 	deliverMu sync.Mutex
 	pending   map[int64]map[int64]bool
-	ctx       atomic.Pointer[context.Context]
+	// changed are users whose posts are waiting to be brought up to date.
+	changed map[int64]bool
+	ctx     atomic.Pointer[context.Context]
 }
 
 // New prepares the bot; nothing touches the network until Run.
@@ -71,7 +73,7 @@ func New(cfg config.MatrixConfig, publicURL string, st *store.Store, pickleKey [
 	return &Bot{
 		cfg: cfg, publicURL: publicURL, st: st, pickleKey: pickleKey, log: log,
 		toGreet: map[id.RoomID]bool{}, logins: loginLimiter{last: map[id.UserID]time.Time{}},
-		Window: defaultWindow, pending: map[int64]map[int64]bool{},
+		Window: defaultWindow, pending: map[int64]map[int64]bool{}, changed: map[int64]bool{},
 	}
 }
 
@@ -251,6 +253,9 @@ func (b *Bot) onMember(ctx context.Context, evt *event.Event) {
 func (b *Bot) onMessage(ctx context.Context, evt *event.Event) {
 	if evt.Sender == b.UserID() || tooOld(evt) {
 		return
+	}
+	if content, ok := evt.Content.Parsed.(*event.MessageEventContent); ok {
+		withArguments(content)
 	}
 	b.proc.Process(ctx, evt)
 }

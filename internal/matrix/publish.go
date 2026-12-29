@@ -2,6 +2,7 @@ package matrix
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 
 	"maunium.net/go/mautrix/event"
@@ -97,5 +98,16 @@ func (b *Bot) onInvocation(ctx context.Context, evt *event.Event) {
 	if content.MSC4391BotCommand == nil {
 		return
 	}
+	withArguments(content)
 	b.proc.Process(ctx, &msg)
+}
+
+// withArguments gives a structured command without arguments an empty
+// set: mautrix takes a missing one for "not structured" and then drops
+// the command, as it has no "!" prefix (buttons send none for commands
+// without parameters).
+func withArguments(content *event.MessageEventContent) {
+	if cmd := content.MSC4391BotCommand; cmd != nil && len(cmd.Arguments) == 0 {
+		cmd.Arguments = jsontext.Value("{}")
+	}
 }

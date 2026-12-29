@@ -113,7 +113,8 @@ holding their state.
   linked Matrix ID that set them up) and settings. Unlinking a Matrix ID drops
   its rooms.
 - `matrix_posts` — which item each posted article message is about (for
-  reactions and buttons); dropped with its room.
+  reactions and buttons), its content (to edit it) and the read/starred
+  state it shows; dropped with its room.
 - `matrix_room_feeds`, `matrix_room_folders` — the feeds and folders a room
   is limited to (none: everything); `matrix_mutes` — feeds a room never
   gets. Room settings (`digest_over`, `quiet`, `reactions`, `paused`) are
@@ -488,9 +489,15 @@ the rest of Vigilum.
   With `reactions on` the bot adds the three under each new article, to tap
   (off by default: with buttons they'd repeat them).
 - **Buttons:** article messages carry [MSC4604][msc4604] buttons
-  (`com.beeper.msc4604.buttons`, only for the room's owner) that invoke the
-  article commands as hidden invocations. Clients without support ignore
-  them. Every message has a plain-text body.
+  (`com.beeper.msc4604.buttons`, `target_users`: the room's owner): Mark
+  read / Mark unread, Star / Unstar and Mute feed, which invoke the article
+  commands as hidden invocations, and Open (a link). Clients without support
+  ignore them. Every message has a plain-text body.
+- **Posts follow the article:** whenever a user's articles change (read,
+  starred, from anywhere), 5 s later the bot edits the posts that show
+  another state: the same media, "✓ Read" / "⭐ Starred" on the feed line,
+  and the buttons to match. Posts made before this kept no content and are
+  left as they are.
 - Appservice mode only if a need appears.
 
 [msc4391]: https://github.com/Gnuxie/matrix-doc/blob/gnuxie/simplified-in-room-bot-commands/proposals/4391-simplified-in-room-bot-commands.md

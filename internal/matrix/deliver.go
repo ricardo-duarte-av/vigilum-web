@@ -3,6 +3,7 @@ package matrix
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"html"
 	"image"
@@ -178,7 +179,7 @@ func filterEntries(entries []*store.Entry, feeds, folders, mutes []int64, folder
 // excerpt as caption, or the text alone when there is no usable image.
 func (b *Bot) sendArticle(ctx context.Context, r *store.MatrixRoom, e *store.Entry) {
 	room := id.RoomID(r.RoomID)
-	content := articleContent(e)
+	content := articleContent(e, false, e.Starred())
 	if b.Images != nil {
 		if err := b.attachImage(ctx, room, content, e); err != nil {
 			b.log.Debug().Err(err).Int64("item_id", e.ID).Msg("Posting the article without its image")
@@ -187,12 +188,22 @@ func (b *Bot) sendArticle(ctx context.Context, r *store.MatrixRoom, e *store.Ent
 	if r.Quiet && content.MsgType == event.MsgText {
 		content.MsgType = event.MsgNotice
 	}
-	resp, err := b.cli.SendMessageEvent(ctx, room, event.EventMessage, content)
+	stored, err := json.Marshal(content)
+	if err != nil {
+		b.log.Warn().Err(err).Msg("Encoding an article failed")
+		return
+	}
+	msg, err := withButtons(content, articleButtons(e, idOf(r.MatrixUser), false, e.Starred()))
+	if err != nil {
+		b.log.Warn().Err(err).Msg("Encoding an article failed")
+		return
+	}
+	resp, err := b.cli.SendMessageEvent(ctx, room, event.EventMessage, msg)
 	if err != nil {
 		b.log.Warn().Err(err).Stringer("room_id", room).Int64("item_id", e.ID).Msg("Posting an article failed")
 		return
 	}
-	if err := b.st.AddMatrixPost(ctx, room.String(), resp.EventID.String(), e.ID); err != nil {
+	if err := b.st.AddMatrixPost(ctx, room.String(), resp.EventID.String(), e.ID, string(stored)); err != nil {
 		b.log.Warn().Err(err).Msg("Recording a Matrix post failed")
 	}
 	if r.Reactions {
@@ -201,8 +212,9 @@ func (b *Bot) sendArticle(ctx context.Context, r *store.MatrixRoom, e *store.Ent
 	pause(ctx)
 }
 
-// articleContent is an article as an m.text message (HTML and plain text).
-func articleContent(e *store.Entry) *event.MessageEventContent {
+// articleContent is an article as an m.text message (HTML and plain text),
+// marked read and starred as asked.
+func articleContent(e *store.Entry, read, starred bool) *event.MessageEventContent {
 	var h strings.Builder
 	title := e.Title
 	if title == "" {
@@ -218,6 +230,12 @@ func articleContent(e *store.Entry) *event.MessageEventContent {
 	fmt.Fprintf(&h, "<i>%s</i>", html.EscapeString(feedName(e)))
 	if e.Author != "" {
 		fmt.Fprintf(&h, " · %s", html.EscapeString(e.Author))
+	}
+	if read {
+		h.WriteString(" · ✓ Read")
+	}
+	if starred {
+		h.WriteString(" · ⭐ Starred")
 	}
 	h.WriteString("</p>")
 	text := e.Summary

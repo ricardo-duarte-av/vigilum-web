@@ -89,6 +89,10 @@ func (b *Bot) articleCmd(a action) func(*commands.Event[*Bot]) {
 			b.fail(ce, err)
 			return
 		}
+		if pressed(ce.Content.Raw) {
+			// The message itself is edited to show it.
+			return
+		}
 		// A reaction says it's done without another message.
 		ce.React(map[action]string{actionRead: reactRead, actionUnread: "↩️", actionStar: reactStar, actionUnstar: "☆"}[a])
 	}

@@ -277,10 +277,50 @@ func (s *Store) DeleteMatrixRoom(ctx context.Context, roomID string) error {
 	return err
 }
 
-// AddMatrixPost records that a message in a room is about an item.
-func (s *Store) AddMatrixPost(ctx context.Context, roomID, eventID string, itemID int64) error {
-	_, err := s.DB.Exec(ctx, `INSERT INTO matrix_posts (event_id, room_id, item_id, created_at) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (event_id) DO NOTHING`, eventID, roomID, itemID, time.Now().UnixMilli())
+// AddMatrixPost records that a message in a room is about an item, with
+// the message's content (JSON, to edit it later; may be empty).
+func (s *Store) AddMatrixPost(ctx context.Context, roomID, eventID string, itemID int64, content string) error {
+	_, err := s.DB.Exec(ctx, `INSERT INTO matrix_posts (event_id, room_id, item_id, created_at, content) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (event_id) DO NOTHING`, eventID, roomID, itemID, time.Now().UnixMilli(), sql.NullString{String: content, Valid: content != ""})
+	return err
+}
+
+// MatrixPost is a posted article whose shown state is out of date.
+type MatrixPost struct {
+	EventID, RoomID string
+	ItemID          int64
+	Content         string
+	// Read and Starred are the article's state now.
+	Read, Starred bool
+}
+
+// StaleMatrixPosts returns up to limit posts in a user's rooms that show
+// another read/starred state than the article has now (posts without
+// stored content can't be edited and are left out).
+func (s *Store) StaleMatrixPosts(ctx context.Context, userID int64, limit int) ([]*MatrixPost, error) {
+	rows, err := s.DB.Query(ctx, `SELECT p.event_id, p.room_id, p.item_id, p.content, e.read_at IS NOT NULL, e.starred_at IS NOT NULL
+		FROM matrix_posts p JOIN matrix_rooms r ON r.room_id=p.room_id JOIN entries e ON e.user_id=r.user_id AND e.item_id=p.item_id
+		WHERE r.user_id=$1 AND p.content IS NOT NULL
+		AND ((e.read_at IS NOT NULL) <> p.shown_read OR (e.starred_at IS NOT NULL) <> p.shown_starred)
+		ORDER BY p.created_at LIMIT $2`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows)
+	var out []*MatrixPost
+	for rows.Next() {
+		var p MatrixPost
+		if err := rows.Scan(&p.EventID, &p.RoomID, &p.ItemID, &p.Content, &p.Read, &p.Starred); err != nil {
+			return nil, err
+		}
+		out = append(out, &p)
+	}
+	return out, rows.Err()
+}
+
+// SetMatrixPostShown records the state a post shows now.
+func (s *Store) SetMatrixPostShown(ctx context.Context, eventID string, read, starred bool) error {
+	_, err := s.DB.Exec(ctx, "UPDATE matrix_posts SET shown_read=$2, shown_starred=$3 WHERE event_id=$1", eventID, read, starred)
 	return err
 }
 

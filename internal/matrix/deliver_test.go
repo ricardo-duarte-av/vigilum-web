@@ -21,7 +21,7 @@ func TestArticleContent(t *testing.T) {
 	e := entry(1, "Small <Circuits>", "Tiny & fast", "https://example.org/a?x=1&y=2")
 	e.Author = "Ana"
 	e.Summary = "<p>A <b>short</b> look at chips.</p>"
-	c := articleContent(e)
+	c := articleContent(e, false, false)
 	for _, want := range []string{`<a href="https://example.org/a?x=1&amp;y=2">Tiny &amp; fast</a>`, "Small &lt;Circuits&gt;", "Ana", "A short look at chips."} {
 		if !strings.Contains(c.FormattedBody, want) {
 			t.Errorf("HTML lacks %q: %s", want, c.FormattedBody)
@@ -35,7 +35,7 @@ func TestArticleContent(t *testing.T) {
 	}
 
 	// Links other than http(s) are dropped.
-	c = articleContent(entry(2, "", "Hi", "javascript:alert(1)"))
+	c = articleContent(entry(2, "", "Hi", "javascript:alert(1)"), false, false)
 	if strings.Contains(c.FormattedBody, "javascript") || strings.Contains(c.Body, "javascript") {
 		t.Errorf("unsafe link kept: %s", c.FormattedBody)
 	}

@@ -103,10 +103,10 @@ func TestMatrixLinksAndRooms(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := s.AddMatrixPost(ctx, "!r:x", "$e1", item); err != nil {
+			if err := s.AddMatrixPost(ctx, "!r:x", "$e1", item, `{"body":"One"}`); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.AddMatrixPost(ctx, "!r:x", "$e1", item); err != nil {
+			if err := s.AddMatrixPost(ctx, "!r:x", "$e1", item, `{"body":"One"}`); err != nil {
 				t.Fatalf("recording twice: %v", err)
 			}
 			if got, err := s.MatrixPostItem(ctx, "!r:x", "$e1"); err != nil || got != item {
@@ -167,6 +167,24 @@ func TestMatrixLinksAndRooms(t *testing.T) {
 			}
 			if got, _ := s.PushableEntries(ctx, bob.ID, []int64{item}); len(got) != 0 {
 				t.Fatalf("push entries with Notify off: %v", got)
+			}
+
+			// Read it: the post shows "unread", so it's stale until recorded.
+			if stale, err := s.StaleMatrixPosts(ctx, bob.ID, 10); err != nil || len(stale) != 0 {
+				t.Fatalf("stale before reading: %v %v", stale, err)
+			}
+			if err := s.SetRead(ctx, bob.ID, []int64{item}, true); err != nil {
+				t.Fatal(err)
+			}
+			stale, err := s.StaleMatrixPosts(ctx, bob.ID, 10)
+			if err != nil || len(stale) != 1 || !stale[0].Read || stale[0].Starred || stale[0].Content != `{"body":"One"}` {
+				t.Fatalf("stale after reading: %+v %v", stale, err)
+			}
+			if err := s.SetMatrixPostShown(ctx, "$e1", true, false); err != nil {
+				t.Fatal(err)
+			}
+			if stale, _ := s.StaleMatrixPosts(ctx, bob.ID, 10); len(stale) != 0 {
+				t.Fatalf("stale after recording: %v", stale)
 			}
 			if err := s.UnlinkMatrix(ctx, "@a:x"); err != nil {
 				t.Fatal(err)
