@@ -482,7 +482,7 @@ func digestText(over int) string {
 
 func (b *Bot) cmdQuiet(ce *commands.Event[*Bot]) {
 	b.toggle(ce, func(r *store.MatrixRoom) *bool { return &r.Quiet },
-		"🔇 Quiet: articles arrive as notices, which most clients don't notify for.",
+		"🔇 Quiet: articles arrive as text-only notices (no images), which clients don't notify for.",
 		"🔔 Articles arrive as normal messages, which notify.")
 }
 

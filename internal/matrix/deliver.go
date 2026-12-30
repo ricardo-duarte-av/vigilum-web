@@ -178,16 +178,18 @@ func filterEntries(entries []*store.Entry, feeds, folders, mutes []int64, folder
 
 // sendArticle posts one article: its image with the title, feed and
 // excerpt as caption, or the text alone when there is no usable image.
+// Quiet rooms get the text alone as an m.notice: the default push rule
+// .m.rule.suppress_notices matches only msgtype m.notice, so an m.image
+// would still notify, and an m.notice cannot carry an image.
 func (b *Bot) sendArticle(ctx context.Context, r *store.MatrixRoom, e *store.Entry) {
 	room := id.RoomID(r.RoomID)
 	content := articleContent(e, false, e.Starred())
-	if b.Images != nil {
+	if r.Quiet {
+		content.MsgType = event.MsgNotice
+	} else if b.Images != nil {
 		if err := b.attachImage(ctx, room, content, e); err != nil {
 			b.log.Debug().Err(err).Int64("item_id", e.ID).Msg("Posting the article without its image")
 		}
-	}
-	if r.Quiet && content.MsgType == event.MsgText {
-		content.MsgType = event.MsgNotice
 	}
 	stored, err := json.Marshal(content)
 	if err != nil {

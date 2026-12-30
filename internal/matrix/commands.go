@@ -81,7 +81,7 @@ func (b *Bot) commandList() []command {
 		{groupSettings, "", h("resume", "Post articles here again", b.cmdResume)},
 		{groupSettings, "[number|always|never|default]", h("digest", "Send a digest when more than this many articles arrive at once", b.cmdDigest,
 			param("limit", "A number of articles, always, never or default", digest, true))},
-		{groupSettings, "[on|off]", h("quiet", "Post articles as notices, which don't notify", b.cmdQuiet,
+		{groupSettings, "[on|off]", h("quiet", "Post articles as text-only notices, which don't notify", b.cmdQuiet,
 			param("mode", "on or off", onOff, true))},
 		{groupSettings, "[on|off]", h("reactions", "Add ✅ ⭐ 🔕 under each article, to tap", b.cmdReactions,
 			param("mode", "on or off", onOff, true))},

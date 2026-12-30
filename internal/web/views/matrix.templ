@@ -92,7 +92,7 @@ templ matrixRoomCard(o *matrix.Overview, room *matrix.RoomView) {
 		<form method="post" action="/account/matrix/room" class="stack">
 			<input type="hidden" name="room" value={ room.RoomID }/>
 			<label class="check"><input type="checkbox" name="paused" value="1" checked?={ room.Paused }/> Paused: post nothing for now</label>
-			<label class="check"><input type="checkbox" name="quiet" value="1" checked?={ room.Quiet }/> Quiet: post as notices, which don't notify</label>
+			<label class="check"><input type="checkbox" name="quiet" value="1" checked?={ room.Quiet }/> Quiet: post as text-only notices (no images), which don't notify</label>
 			<label class="check"><input type="checkbox" name="reactions" value="1" checked?={ room.Reactions }/> Add ✅ ⭐ 🔕 under each article, to tap</label>
 			<div class="row">
 				<label>

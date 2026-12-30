@@ -205,7 +205,7 @@ updated in the room.
 | `!add <url>` | Subscribe to a feed |
 | `!pause`, `!resume` | Stop and restart posting here |
 | `!digest [number\|always\|never\|default]` | When articles arrive as one digest |
-| `!quiet [on\|off]` | Post as notices, which don't notify |
+| `!quiet [on\|off]` | Post as text-only notices (no images), which don't notify |
 | `!reactions [on\|off]` | Add ✅ ⭐ 🔕 under each article, to tap |
 | `!read`, `!unread`, `!star`, `!unstar` | Reply to an article to mark it |
 

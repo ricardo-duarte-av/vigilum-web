@@ -462,7 +462,9 @@ the rest of Vigilum.
   never mention anyone. Articles that arrive while the bot is down are not
   posted later. Each room can be limited to some feeds and folders
   (`only`/`all`), mute feeds (`mute`/`unmute`), pause, and be quiet (articles
-  as `m.notice`, which clients don't notify for).
+  as text-only `m.notice`, which clients don't notify for: the default
+  `.m.rule.suppress_notices` push rule matches only that msgtype, so image
+  posts would still notify, and a notice cannot carry an image).
 - **Power level:** publishing commands (MSC4391) means sending state
   events, which needs the level the room asks for them (usually 50). When a
   room becomes someone's RSS room and the bot's level is too low, it says so

@@ -217,7 +217,7 @@ func (b *Bot) cmdStatus(ce *commands.Event[*Bot]) {
 		}
 		lines = append(lines, "- "+digestText(room.DigestOver))
 		if room.Quiet {
-			lines = append(lines, "- Quiet: articles arrive as notices.")
+			lines = append(lines, "- Quiet: articles arrive as text-only notices.")
 		}
 		if room.Reactions {
 			lines = append(lines, "- I add ✅ ⭐ 🔕 under each article.")
